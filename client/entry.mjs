@@ -420,6 +420,13 @@ function renderTexts(d) {
 		"tokens.th.cost": d.top.cost,
 		"prices.title": d.prices.title,
 		"prices.refresh": d.foot.pricesRefresh,
+		"prices.unit": d.prices.unit,
+		"prices.th.model": d.prices.model,
+		"prices.th.input": d.prices.input,
+		"prices.th.output": d.prices.output,
+		"prices.th.cacheRead": d.prices.cacheRead,
+		"prices.th.cacheWrite": d.prices.cacheWrite,
+		"prices.th.source": d.prices.priceSource,
 		"table.title": d.table.title,
 		"import.title": d.import.title,
 		"import.start": d.import.start,
@@ -701,13 +708,10 @@ function renderModelTokens(d) {
 	const items = runtime.state?.data?.topModels ?? [];
 	if (!items.length) {
 		clear(body);
-		if (empty) {
-			empty.hidden = false;
-			setText(empty, d.top.empty);
-		}
+		showEmpty(empty, true, d.top.empty);
 		return;
 	}
-	if (empty) empty.hidden = true;
+	showEmpty(empty, false);
 	pool(body, items, {
 		key: (item) => String(item?.name ?? ""),
 		create: () => {
@@ -748,37 +752,86 @@ function renderModelTokens(d) {
 	});
 }
 
+function showEmpty(node, on, text) {
+	if (!node) return;
+	node.hidden = !on;
+	node.classList.toggle("cps-hidden", !on);
+	if (on && text != null) setText(node, text);
+}
+
+function fmtPerM(value, sameLabel) {
+	if (value === null || value === undefined || value === "") return sameLabel;
+	const n = Number(value);
+	if (!Number.isFinite(n)) return sameLabel;
+	if (n === 0) return "$0";
+	if (n < 0.01) return `$${n.toFixed(4)}`;
+	if (n < 1) return `$${n.toFixed(3)}`;
+	return `$${n.toFixed(2)}`;
+}
+
 function renderPriceSources(d) {
-	const box = runtime.root?.querySelector('[data-k="prices.sources"]');
-	if (!box) return;
+	const body = runtime.root?.querySelector('[data-k="prices.quotes"]');
+	const empty = runtime.root?.querySelector('[data-k="prices.empty"]');
+	if (!body) return;
 	const prices = runtime.state?.data?.prices ?? {};
 	const when = prices.fetchedAt ? F.fmtDateTimeLocal(prices.fetchedAt) : d.foot.pricesNever;
-	const summary =
-		prices.version && prices.entries
-			? d.prices.summary(prices.version, F.fmtCount(prices.entries), when)
-			: d.prices.never;
-	patch(runtime.root, { "prices.summary": summary });
 	const sources = Array.isArray(prices.sources) ? prices.sources : [];
-	if (!sources.length) {
-		clear(box);
-		box.appendChild(h("div", { class: "cps-rank-empty", text: d.prices.empty }));
+	const sourceLine = sources
+		.map((src) => {
+			const name = src?.label || src?.id || "";
+			return src?.ok ? `${name} ${F.fmtCount(src.count ?? 0)}` : `${name} ${d.prices.failed}`;
+		})
+		.filter(Boolean)
+		.join(" · ");
+	const summary = prices.version
+		? `${d.prices.summary(prices.version, F.fmtCount(prices.entries ?? 0), when)}${sourceLine ? ` · ${sourceLine}` : ""}`
+		: d.prices.never;
+	patch(runtime.root, { "prices.summary": summary });
+	const quotes = Array.isArray(prices.quotes) ? prices.quotes : [];
+	if (!quotes.length) {
+		clear(body);
+		showEmpty(empty, true, d.prices.empty);
 		return;
 	}
-	pool(box, sources, {
-		key: (src) => String(src?.id ?? src?.label ?? ""),
-		create: () => {
-			const name = h("span", { class: "cps-rank-name" });
-			const meta = h("span", { class: "cps-rank-meta" });
-			return [h("div", { class: "cps-rank-row" }, [name, meta])];
-		},
-		update: (nodes, src) => {
-			const row = nodes[0];
-			setText(row.children[0], src?.label || src?.id || "");
-			const state = src?.ok ? d.prices.ok : d.prices.failed;
-			const err = src?.error ? ` · ${src.error}` : "";
-			setText(row.children[1], `${state} · ${d.prices.rows} ${F.fmtCount(src?.count ?? 0)}${err}`);
-		row.children[1].classList.toggle("cps-src-ok", Boolean(src?.ok));
-		row.children[1].classList.toggle("cps-src-bad", !src?.ok);
+	showEmpty(empty, false);
+	pool(body, quotes, {
+		key: (row) => String(row?.model ?? ""),
+		create: () => [h("tr", {}, ["model", "input", "output", "cacheRead", "cacheWrite", "source"].map((key) => h("td", { attrs: { "data-col": key } })))],
+		update: (nodes, row) => {
+			const cells = nodes[0].children;
+			const isMissing = Boolean(row?.missing);
+			let lastCol = "—";
+			if (row?.priceId) {
+				lastCol = row.priceId;
+			} else if (row?.source) {
+				lastCol = row.source;
+			}
+			const values = isMissing
+				? [
+						row?.model ?? "",
+						d.prices.missing,
+						d.prices.missing,
+						d.prices.missing,
+						d.prices.missing,
+						row?.priceId || "—",
+					]
+				: [
+						row?.model ?? "",
+						fmtPerM(row?.input, d.prices.missing),
+						fmtPerM(row?.output, d.prices.missing),
+						fmtPerM(row?.cacheRead, d.prices.sameAsInput),
+						fmtPerM(row?.cacheWrite, d.prices.sameAsInput),
+						lastCol,
+					];
+			for (let i = 0; i < cells.length; i++) {
+				const val = values[i] ?? "";
+				setText(cells[i], val);
+				cells[i].setAttribute("title", String(val));
+				cells[i].classList.toggle("cps-price-missing", val === d.prices.missing);
+				cells[i].classList.toggle("cps-price-same", val === d.prices.sameAsInput);
+				if (i === 5) cells[i].classList.add("cps-price-id");
+			}
+			if (row?.note) cells[5].setAttribute("title", `${values[5]} · ${row.note}`);
 		},
 	});
 }

@@ -238,6 +238,9 @@ const CSS = `
 .cps-foot code { font-size: 11px; }
 .cps-btn-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .cps-tbl td.cps-tok-total { font-weight: 650; }
+.cps-tbl td.cps-price-missing { color: var(--text-faint, #6b7080); }
+.cps-tbl td.cps-price-same { color: var(--text-dim, #8b90a0); }
+.cps-tbl td.cps-price-id { color: var(--text-faint, #6b7080); font-size: 11.5px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
 .cps-src-ok { color: var(--green, #34d399); }
 .cps-src-bad { color: var(--red, #f87171); }
 `;
@@ -505,7 +508,7 @@ export function buildSkeleton(root) {
 		]),
 	);
 
-	const priceSources = h("div", { class: "cps-rank", attrs: { "data-k": "prices.sources" } });
+	const quoteBody = h("tbody", { attrs: { "data-k": "prices.quotes" } });
 	root.appendChild(
 		h("section", { class: "cps-panel cps-hidden", attrs: { "data-k": "view.prices" } }, [
 			h("header", {}, [
@@ -514,7 +517,23 @@ export function buildSkeleton(root) {
 				h("span", { class: "cps-spacer" }),
 				h("button", { class: "cps-btn", attrs: { type: "button", "data-act": "prices-refresh", "data-k": "prices.refresh" } }),
 			]),
-			priceSources,
+			h("p", { class: "cps-panel-sub", attrs: { "data-k": "prices.unit" } }),
+			h("div", { class: "cps-tbl-wrap" }, [
+				h("table", { class: "cps-tbl" }, [
+					h("thead", {}, [
+						h("tr", {}, [
+							h("th", { attrs: { "data-k": "prices.th.model" } }),
+							h("th", { attrs: { "data-k": "prices.th.input" } }),
+							h("th", { attrs: { "data-k": "prices.th.output" } }),
+							h("th", { attrs: { "data-k": "prices.th.cacheRead" } }),
+							h("th", { attrs: { "data-k": "prices.th.cacheWrite" } }),
+							h("th", { attrs: { "data-k": "prices.th.source" } }),
+						]),
+					]),
+					quoteBody,
+				]),
+			]),
+			h("div", { class: "cps-empty cps-hidden", attrs: { "data-k": "prices.empty" } }),
 		]),
 	);
 

@@ -815,11 +815,47 @@ export function activate(host) {
 					overridesError: s.overridesError ?? null,
 					failed: s.failed ?? [],
 					sources: Array.isArray(s.sources) ? s.sources : [],
-					}
+					quotes: quoteUsedModels(),
+				}
 				: null;
 		} catch {
 			return null;
 		}
+	}
+
+	function quoteUsedModels() {
+		let names = [];
+		try {
+			names = store?.refList?.("model") ?? [];
+		} catch {
+			names = [];
+		}
+		const out = [];
+		for (let i = 0; i < names.length && i < 80; i++) {
+			const model = names[i];
+			let price = null;
+			try {
+				price = priceBook?.resolvePrice?.(model) ?? null;
+			} catch {
+				price = null;
+			}
+			if (!price) {
+				out.push({ model, missing: true });
+				continue;
+			}
+			out.push({
+				model,
+				input: price.promptPerM,
+				output: price.outputPerM,
+				cacheRead: price.cacheReadPerM,
+				cacheWrite: price.cacheWritePerM,
+				priceId: price.priceId ?? null,
+				source: price.source ?? null,
+				note: price.note ?? "",
+			});
+		}
+		out.sort((a, b) => String(a.model).localeCompare(String(b.model)));
+		return out;
 	}
 
 	function idleStatus() {
