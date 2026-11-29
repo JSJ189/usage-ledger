@@ -5,7 +5,7 @@
 ![manifest](https://img.shields.io/badge/manifest-3.0.0-informational)
 ![permissions](https://img.shields.io/badge/permissions-ui%20%7C%20http%20%7C%20fs%3Aread-brightgreen)
 
-pi-web-ui 界面插件：记录 **pi-web-ui 自己发出的每一次模型调用**，按模型 / 供应商 / 项目统计调用数、成功率、TTFT 与总耗时分位、加权吞吐（`tok·s⁻¹`）、缓存命中率、token 用量与**成本**。成本优先用 SDK 记录的 `usage.cost.total`；网关不回填时按公开价格表估算，并把「SDK 成本 / 估算 / 缺价」分开展示。底栏常驻「今日调用数 / TTFT p50」，点击打开看板。
+keel（0.123 起由 pi-web-ui 改名）界面插件：记录 **宿主自己发出的每一次模型调用**，按模型 / 供应商 / 项目统计调用数、成功率、TTFT 与总耗时分位、按模型的加权速度（`tok·s⁻¹`）、缓存命中率、token 用量与**成本**。成本优先用 SDK 记录的 `usage.cost.total`；网关不回填时按公开价格表估算，并把「SDK 成本 / 估算 / 缺价」分开展示。底栏常驻「今日调用数 / TTFT p50」，点击打开看板。
 
 3.0 的关键差别：**范围切换是毫秒级的**。历史数据在后台线程导入进 SQLite，读路径只查预聚合 rollup，导入期间看板照常可用。
 
@@ -20,15 +20,15 @@ pi-web-ui 界面插件：记录 **pi-web-ui 自己发出的每一次模型调用
 
 ## 安装
 
-市场一键安装（pi-web-ui「添加插件」里搜「用量账本」），或命令行：
+市场一键安装（keel「添加插件」里搜「用量账本」），或命令行：
 
 ```bash
-pi-web-ui install JSJ189/usage-ledger
+keel install JSJ189/usage-ledger
 ```
 
-安装后重扫插件（或重启 pi-web-ui），底栏出现 📊「用量账本」，点击打开看板。
+安装后重扫插件（或重启 keel），底栏出现 📊「用量账本」，点击打开看板。
 
-要求：pi-web-ui（插件 `apiVersion: 2`）+ **Node ≥ 22.5**（用内置 `node:sqlite`，不需要任何第三方数据库或代理软件）。Node 版本不够时插件不崩，看板会明确显示「统计不可用（no-sqlite）」。
+要求：keel-agent（原 pi-web-ui，插件 `apiVersion: 2`）+ **Node ≥ 22.5**（用内置 `node:sqlite`，不需要任何第三方数据库或代理软件）。Node 版本不够时插件不崩，看板会明确显示「统计不可用（no-sqlite）」。
 
 ## 权限说明（重要）
 
@@ -42,7 +42,7 @@ pi-web-ui install JSJ189/usage-ledger
 ## 账本存在哪
 
 ```
-<dataDir>/plugin-data/usage-ledger/          # dataDir 默认 ~/.pi-web
+<dataDir>/plugin-data/usage-ledger/          # dataDir 默认 ~/.keel（0.126 前是 ~/.pi-web）
 ├── ledger.sqlite        # 主库（WAL）：明细 calls + 预聚合 rollup_hour / rollup_day
 ├── ledger.sqlite-wal
 ├── import-state.json    # 导入游标与进度（≤200KB）
@@ -53,7 +53,7 @@ pi-web-ui install JSJ189/usage-ledger
 
 - 账本**只在本机**，没有任何上传。
 - 卸载插件会删除 `plugin-data/usage-ledger/`（宿主行为），**卸载前请先用看板的「导出 CSV」备份**。
-- 需要备份时直接拷 `ledger.sqlite`（先让 pi-web-ui 空闲几秒，或同时拷 `-wal`）。
+- 需要备份时直接拷 `ledger.sqlite`（先让宿主空闲几秒，或同时拷 `-wal`）。
 
 ## 导入（历史会话）
 
@@ -119,7 +119,7 @@ pi-web-ui install JSJ189/usage-ledger
 ## 与 2.x 的关系
 
 - 3.0 是**架构重写**：存储（JSONL → SQLite）、读路径（全量扫 → 预聚合 rollup）、导入（主线程同步 → worker 线程）、客户端（整页重绘 → 差分渲染 + URL 状态）。
-- 数据不丢：`~/.pi-web/ledger.jsonl` 首次启动自动迁移，原文件保留；迁移幂等，可重复跑。
+- 数据不丢：`<dataDir>/ledger.jsonl`（旧版在 `~/.pi-web/`，0.126 起宿主迁到 `~/.keel/`）首次启动自动迁移，原文件保留；迁移幂等，可重复跑。
 - 完整的修复清单与实测数字见 [CHANGELOG](CHANGELOG.md)。
 
 ## 开发

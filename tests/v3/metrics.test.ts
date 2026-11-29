@@ -6,7 +6,7 @@
  * v2 的教训是「只断言请求发了」= 等于没测。
  */
 import { describe, expect, it } from "vitest";
-import { seriesFromRows, statusClass, summarizeRows } from "../../lib/v3/metrics.mjs";
+import { seriesFromRows, statusClass, summarizeRows, topFromRows } from "../../lib/v3/metrics.mjs";
 import { HOUR, T0, rollupRow, sumCalls } from "./support/rows";
 
 /** 六态各几条：ok 7 / client 1 / rate 1 / aborted 2 / incomplete 1。 */
@@ -103,6 +103,35 @@ describe("metrics：tokPerSec 加权（总输出 / 总生成秒）", () => {
 		expect(kpi.tokPerSecMean).toBe(27.5);
 		expect(kpi.tokPerSecMeanExact).toBe(true);
 		expect(kpi.tokPerSecSamples).toBe(2);
+	});
+});
+
+describe("metrics：每个模型自己的速度（不是全局混一个数）", () => {
+	it("两个模型各自算 Σ输出 ÷ Σ生成，互不掺水", () => {
+		const rows = [
+			// a：输出 50，生成 1s → 50 tok/s
+			rollupRow({ bucket: T0, model: "a", calls: 1, genMs: 1000, e2eMs: 1800 }),
+			// b：输出 50，生成 10s → 5 tok/s
+			rollupRow({ bucket: T0, model: "b", calls: 1, genMs: 10_000, e2eMs: 11_000 }),
+			// a 再来一批慢的：Σ输出 100、Σ生成 3s → 33.33，而不是 (50+12.5)/2
+			rollupRow({ bucket: T0, model: "a", calls: 1, genMs: 2000, e2eMs: 2800 }),
+		];
+		const top = topFromRows(rows, { key: "model", limit: 5 });
+		const byName = new Map(top.map((item) => [item.name, item]));
+
+		expect(byName.get("a")?.tokPerSec).toBe(33.33);
+		expect(byName.get("a")?.genMs).toBe(3000);
+		expect(byName.get("a")?.outTokTput).toBe(100);
+		expect(byName.get("b")?.tokPerSec).toBe(5);
+		// 全局仍然是混在一起的那个数，模型行不能跟着它走
+		expect(top[0].name).toBe("a");
+	});
+
+	it("没有生成耗时时给 null，不冒充 0 tok/s", () => {
+		const rows = [rollupRow({ bucket: T0, model: "c", calls: 1, extra: { genSum: 0, genN: 0, outTokTput: 0 } })];
+		const top = topFromRows(rows, { key: "model", limit: 5 });
+		expect(top[0].tokPerSec).toBeNull();
+		expect(top[0].genMs).toBe(0);
 	});
 });
 

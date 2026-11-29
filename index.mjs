@@ -16,7 +16,7 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { resolveLegacyLedgerPath, resolveSessionsRoot, resolveStateDir } from "./lib/v3/paths.mjs";
+import { resolveLegacyLedgerPath, resolveSessionsRoot, resolveStateDir, defaultDataDir } from "./lib/v3/paths.mjs";
 import { projectFromCwd } from "./lib/v3/parser.mjs";
 import { openStore } from "./lib/v3/store.mjs";
 import { createRollupIndex } from "./lib/v3/rollup.mjs";
@@ -224,7 +224,7 @@ export function activate(host) {
 			/* 日志失败不影响主流程 */
 		}
 	};
-	const dataDir = typeof host.dataDir === "string" && host.dataDir ? host.dataDir : join(homedir(), ".pi-web-ui");
+	const dataDir = typeof host.dataDir === "string" && host.dataDir ? host.dataDir : defaultDataDir();
 	const disposers = [];
 
 	// ── 设置快照：只在 activate / onSettingsChanged 读一次，热路径只用内存对象

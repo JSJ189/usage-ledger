@@ -412,6 +412,7 @@ function renderTexts(d) {
 		"tokens.hint": d.top.tokensHint,
 		"tokens.th.model": d.top.model,
 		"tokens.th.calls": d.top.calls,
+		"tokens.th.speed": d.top.speed,
 		"tokens.th.input": d.top.input,
 		"tokens.th.output": d.top.output,
 		"tokens.th.cacheRead": d.top.cacheRead,
@@ -715,7 +716,7 @@ function renderModelTokens(d) {
 	pool(body, items, {
 		key: (item) => String(item?.name ?? ""),
 		create: () => {
-			const cells = ["model", "calls", "input", "output", "cacheRead", "cacheWrite", "total", "cost"].map((key) =>
+			const cells = ["model", "calls", "speed", "input", "output", "cacheRead", "cacheWrite", "total", "cost"].map((key) =>
 				h("td", { attrs: { "data-col": key } }),
 			);
 			return [h("tr", {}, cells)];
@@ -723,9 +724,16 @@ function renderModelTokens(d) {
 		update: (nodes, item) => {
 			const cells = nodes[0].children;
 			const tok = item?.tokens ?? {};
+			const speed = F.fmtTokps(item?.tokPerSec);
+			const speedNote = d.top.speedNote(
+				F.fmtCount(item?.outTokTput ?? tok.output),
+				F.fmtMs(item?.genMs),
+				F.fmtCount(item?.calls),
+			);
 			const values = [
 				item?.name ?? "",
 				F.fmtCount(item?.calls),
+				speed,
 				F.fmtInt(tok.input),
 				F.fmtInt(tok.output),
 				F.fmtInt(tok.cacheRead),
@@ -736,6 +744,7 @@ function renderModelTokens(d) {
 			const exact = [
 				item?.name ?? "",
 				F.fmtCount(item?.calls),
+				speedNote,
 				F.fmtCount(tok.input),
 				F.fmtCount(tok.output),
 				F.fmtCount(tok.cacheRead),
@@ -747,7 +756,8 @@ function renderModelTokens(d) {
 				setText(cells[i], values[i]);
 				cells[i].setAttribute("title", exact[i]);
 			}
-			cells[6].classList.add("cps-tok-total");
+			cells[2].classList.toggle("cps-c-dim", item?.tokPerSec == null);
+			cells[7].classList.add("cps-tok-total");
 		},
 	});
 }

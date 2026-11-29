@@ -28,7 +28,7 @@
 6. **分位不许存算好的 p95**：只存对数直方图，读取时合并求值。
 7. **零新增运行时依赖**：只用 Node 内建（`node:sqlite`、`node:fs`、`node:worker_threads`、`node:path`、`node:os`）。URL 抓取用 `host.fetch`。
 8. **客户端所有模块必须住在 `client/` 内**（宿主只服务该子树，越界 import 会让整个 bundle 不执行）。
-9. **状态目录**：`<host.dataDir>/plugin-data/usage-ledger/`（`host.dataDir` 是 `~/.pi-web`，不是插件目录）。用 `node:fs` 直写，不用 `host.fs.writePath`（会触发目录授权弹窗）。
+9. **状态目录**：`<host.dataDir>/plugin-data/usage-ledger/`（`host.dataDir` 是宿主数据目录：0.126 起是 `~/.keel`，更早是 `~/.pi-web`，不是插件目录）。用 `node:fs` 直写，不用 `host.fs.writePath`（会触发目录授权弹窗）。
 10. **`lib/v2` 兼容**：旧的 `lib/ledger.mjs` / `lib/sessions.mjs` / `lib/live.mjs` / `lib/metrics.mjs` **保留不删**（迁移器要用 `lib/sessions.mjs` 的解析语义做对照），但 `index.mjs` 不再调用它们。
 
 ---
@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS rollup_day (      -- 同结构，day 用 'YYYY-MM-DD'
 | 字段 | 定义 |
 |---|---|
 | `calls` | 窗口内的**全部明细行数**（六态都算），等于 `Σseries.calls`；`answered = calls − aborted − incomplete` 单独给，成功率用 `answered` 做分母 |
-| `cost_sdk` | 网关/SDK 报的值；**`> 0` 才记为 `cost_source='sdk'`**。`= 0` 一律按「网关未回填」处理（实测本机 `~/.pi-web/ledger.jsonl` 150,714 行里 92.5% 是 0，把 0 当真值会让成本整体显示 $0），改走价格表估算 → `cost_source='estimate'`；无价则 `'unpriced'` |
+| `cost_sdk` | 网关/SDK 报的值；**`> 0` 才记为 `cost_source='sdk'`**。`= 0` 一律按「网关未回填」处理（实测本机旧账本 `ledger.jsonl` 150,714 行里 92.5% 是 0，把 0 当真值会让成本整体显示 $0），改走价格表估算 → `cost_source='estimate'`；无价则 `'unpriced'` |
 | `cost_est` | 价格表估算；仅当 `cost_sdk` 缺失或为 0 时填写 |
 | `unpriced` | 有调用但无任何价格 → `cost_source='unpriced'`，金额里排除，UI 标「≥ 下限」 |
 | `in_tok` | **非缓存输入**（缓存命中单列在 `cache_read`） |
@@ -445,4 +445,4 @@ node scripts/v3-bench.mjs             # 导入 15 万条 + 各窗口聚合 + 首
 
 - 方案正文（结论/证据/复现/坑）：`C:/Users/11373/Desktop/omp_optimize/用量账本重构/报告/用量账本v3重构方案.md`
 - 量化脚本：`C:/Users/11373/Desktop/omp_optimize/用量账本重构/scripts/`（`probe-getsettings-hotpath.mjs`、`bench-rollup.mjs`、`bench-write-modes.mjs`、`bench-sqlite.mjs`、`probe-service-latency.mjs`、`probe-e2e-client.mjs`）
-- 宿主能力证据：`C:/Users/11373/pi-web-ui/node_modules/pi-web-ui/dist/server/plugins.js`（`3813-3817` schedule clamp、`2852-2857` readTextPath 整文件、`3656-3681` ui.update 全量广播、`4286` 同进程 import）
+- 宿主能力证据（0.123 起包名 `keel-agent`）：`C:/Users/11373/pi-web-ui/node_modules/keel-agent/dist/server/plugins.js`（`3813-3817` schedule clamp、`2852-2857` readTextPath 整文件、`3656-3681` ui.update 全量广播、`4286` 同进程 import）

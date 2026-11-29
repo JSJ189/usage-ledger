@@ -57,7 +57,7 @@ const CSS = `
 .cps-tab { border-right: 1px solid var(--border, #2a2e3a); }
 .cps-tab:last-child { border-right: 0; }
 .cps-tab:hover:not(.on) { color: var(--text, #e6e8ef); }
-.cps-tab.on, .cps-tab[aria-selected="true"] { background: var(--accent, #8b5cf6); color: #fff; }
+.cps-tab.on, .cps-tab[aria-selected="true"] { background: var(--accent, #8b5cf6); color: var(--accent-contrast, #fff); }
 .cps-btn {
 	background: var(--bg-elev2, #1a1d26); color: var(--text, #e6e8ef);
 	border: 1px solid var(--border, #2a2e3a); border-radius: 8px;
@@ -487,6 +487,7 @@ export function buildSkeleton(root) {
 			h("tr", {}, [
 				h("th", { attrs: { "data-k": "tokens.th.model" } }),
 				h("th", { attrs: { "data-k": "tokens.th.calls" } }),
+				h("th", { attrs: { "data-k": "tokens.th.speed" } }),
 				h("th", { attrs: { "data-k": "tokens.th.input" } }),
 				h("th", { attrs: { "data-k": "tokens.th.output" } }),
 				h("th", { attrs: { "data-k": "tokens.th.cacheRead" } }),

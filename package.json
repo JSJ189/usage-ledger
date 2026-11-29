@@ -1,8 +1,8 @@
 {
   "name": "pi-web-ui-plugin-usage-ledger",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": false,
-  "description": "pi-web-ui 界面插件：记录 pi-web-ui 自己的每次模型调用（预聚合 rollup + SQLite，范围切换毫秒级；历史会话在 worker 线程导入，可暂停/继续），按模型统计 TTFT / 延迟 / 吞吐 / 缓存命中率 / token / 成本，缺价按公开价格表估算",
+  "description": "keel（原 pi-web-ui）界面插件：记录宿主自己的每次模型调用（预聚合 rollup + SQLite，范围切换毫秒级；历史会话在 worker 线程导入，可暂停/继续），按模型统计 TTFT / 延迟 / 速度 / 缓存命中率 / token / 成本，缺价按公开价格表估算",
   "license": "MIT",
   "author": "JSJ189",
   "homepage": "https://github.com/JSJ189/usage-ledger",

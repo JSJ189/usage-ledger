@@ -2,14 +2,14 @@
 	"id": "usage-ledger",
 	"name": "用量账本",
 	"nameEn": "Usage Ledger",
-	"version": "3.0.0",
+	"version": "3.1.0",
 	"author": "JSJ189",
 	"homepage": "https://github.com/JSJ189/usage-ledger",
 	"license": "MIT",
 	"icon": "📊",
 	"iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3v18h18\"/><rect x=\"7\" y=\"12\" width=\"3\" height=\"6\"/><rect x=\"12\" y=\"8\" width=\"3\" height=\"10\"/><rect x=\"17\" y=\"5\" width=\"3\" height=\"13\"/></svg>",
-	"description": "记录 pi-web-ui 自己的每一次模型调用：范围切换毫秒级（预聚合 + SQLite），按模型/供应商/项目统计调用数、成功率、TTFT 与总耗时分位、加权吞吐、缓存命中率、token 与成本；历史会话在后台线程导入，可暂停/继续，导入期间看板照常可用。成本优先用 SDK 值，缺价按公开价格表估算并分开展示。数据只在本机。",
-	"descriptionEn": "Records every model call inside pi-web-ui with millisecond range switching (pre-aggregated rollups + SQLite): calls, success rate, TTFT and end-to-end percentiles, weighted throughput, cache hit rate, tokens and cost by model/provider/project. History is imported in a worker thread with pause/resume while the dashboard stays usable. Cost prefers SDK values and falls back to public price tables, shown separately. Everything stays local.",
+	"description": "记录 keel（原 pi-web-ui）自己的每一次模型调用：范围切换毫秒级（预聚合 + SQLite），按模型/供应商/项目统计调用数、成功率、TTFT 与总耗时分位、加权吞吐、按模型的速度与缓存命中率、token 与成本；历史会话在后台线程导入，可暂停/继续，导入期间看板照常可用。成本优先用 SDK 值，缺价按公开价格表估算并分开展示。数据只在本机。",
+	"descriptionEn": "Records every model call inside keel (formerly pi-web-ui) with millisecond range switching (pre-aggregated rollups + SQLite): calls, success rate, TTFT and end-to-end percentiles, per-model speed, weighted throughput, cache hit rate, tokens and cost by model/provider/project. History is imported in a worker thread with pause/resume while the dashboard stays usable. Cost prefers SDK values and falls back to public price tables, shown separately. Everything stays local.",
 	"apiVersion": 2,
 	"view": false,
 	"preload": true,
@@ -35,7 +35,7 @@
 			"type": "boolean",
 			"label": "自动导入历史 (Auto import)",
 			"default": true,
-			"hint": "插件激活后在后台线程增量导入会话历史；关掉后只能在看板里手动点「导入」。导入永远在 worker 里跑，不会卡住 pi-web-ui。"
+			"hint": "插件激活后在后台线程增量导入会话历史；关掉后只能在看板里手动点「导入」。导入永远在 worker 里跑，不会卡住宿主。"
 		},
 		{
 			"key": "backfillOnStart",
@@ -80,8 +80,8 @@
 				"view": "plugin:usage-ledger",
 				"align": "end",
 				"order": 24,
-				"hint": "打开用量账本看板（pi-web-ui 自己的模型调用记录）",
-				"hintEn": "Open the Usage Ledger dashboard (pi-web-ui's own model calls)"
+				"hint": "打开用量账本看板（宿主自己的模型调用记录）",
+				"hintEn": "Open the Usage Ledger dashboard (the host's own model calls)"
 			}
 		]
 	}
