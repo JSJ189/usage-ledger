@@ -23,6 +23,7 @@ import { createRollupIndex } from "./lib/v3/rollup.mjs";
 import { createPriceBook } from "./lib/v3/prices.mjs";
 import { createImporter } from "./lib/v3/importer.mjs";
 import { createLiveCollector } from "./lib/live.mjs";
+import { alignWindowToGran } from "./lib/v3/metrics.mjs";
 
 export const BADGE_ID = "usage-ledger-badge";
 /** 徽标自检间隔（无变化不推送）。 */
@@ -31,6 +32,8 @@ const BADGE_INTERVAL_MS = 60_000;
 const BROADCAST_THROTTLE_MS = 2000;
 /** 小时桶内存保留天数（更老的走天桶）。 */
 const RETAIN_DAYS = 45;
+/** 激活时同步载入的小时桶天数（其余在后台分页补齐）。2 天≈几十行，解码 1–2ms。 */
+const HYDRATE_SYNC_DAYS = 2;
 
 const RANGE_KEYS = ["today", "24h", "7d", "30d", "90d", "all", "custom"];
 const GRAN_KEYS = ["auto", "5m", "1h", "1d"];
@@ -46,23 +49,42 @@ export function autoGran(fromMs, toMs) {
 }
 
 /** 解析时间范围。`today` = 本地 00:00 起。 */
-export function resolveRange(query = {}, nowMs = Date.now()) {
+export function resolveRange(query = {}, nowMs = Date.now(), opts = {}) {
 	const raw = String(query.range ?? "").trim();
 	const fromNum = Number(query.from);
 	const toNum = Number(query.to);
 	const toMs = Number.isFinite(toNum) && toNum > 0 ? toNum : nowMs;
-	if (Number.isFinite(fromNum) && fromNum > 0 && fromNum < toMs) {
-		return { key: "custom", fromMs: fromNum, toMs };
-	}
-	const day = 86_400_000;
-	const key = RANGE_KEYS.includes(raw) ? raw : "today";
-	if (key === "all") return { key, fromMs: 0, toMs };
-	if (key === "today") {
-		const d = new Date(toMs);
-		return { key, fromMs: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), toMs };
-	}
-	const days = key === "24h" ? 1 : key === "7d" ? 7 : key === "30d" ? 30 : key === "90d" ? 90 : 1;
-	return { key, fromMs: toMs - days * day, toMs };
+	const base = (() => {
+		if (Number.isFinite(fromNum) && fromNum > 0 && fromNum < toMs) {
+			return { key: "custom", fromMs: fromNum, toMs };
+		}
+		const day = 86_400_000;
+		const key = RANGE_KEYS.includes(raw) ? raw : "today";
+		if (key === "all") return { key, fromMs: 0, toMs };
+		if (key === "today") {
+			const d = new Date(toMs);
+			return { key, fromMs: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), toMs };
+		}
+		const days = key === "24h" ? 1 : key === "7d" ? 7 : key === "30d" ? 30 : key === "90d" ? 90 : 1;
+		return { key, fromMs: toMs - days * day, toMs };
+	})();
+	// 窗口必须与桶对齐：overview 的 KPI 来自整桶相加，明细表和 CSV 来自逐条 ts。
+	// 不对齐时首尾桶被整桶计入（实测 30 天 calls +0.9%、成本 +4.8%，自定义窗口可差 5 倍）。
+	const requested = String(opts.gran ?? query.gran ?? "").trim();
+	const gran = !requested || requested === "auto" ? autoGran(base.fromMs, base.toMs) : requested;
+	// 对齐只能用「库里真实存在的桶」：rollup 只有小时桶与天桶，5m/15m/6h 是从小时桶再聚合出来的，
+	// 拿 5m 去对齐等于把窗口切成库里没有的边界（对齐无效，还会让 aggregate 降级报错）。
+	const alignGran = gran === "1d" ? "1d" : "1h";
+	const aligned = alignWindowToGran(base.fromMs, base.toMs, alignGran);
+	return {
+		key: base.key,
+		fromMs: aligned.fromMs,
+		toMs: aligned.toMs,
+		gran,
+		alignGran,
+		granAuto: !requested || requested === "auto",
+		aligned: true,
+	};
 }
 
 /** 解析筛选器：`all`/空 = 不过滤；多值用逗号。 */
@@ -102,8 +124,11 @@ function fmtMs(ms) {
 }
 
 /** 本地时区标签（如 UTC+08:00 / Asia/Shanghai）。 */
+// 时区信息每次请求都要，但 `Intl.DateTimeFormat().resolvedOptions()` 实测 8ms/次 —— 缓存到偏移变化为止
+let tzCache = null;
 function timezoneInfo(now = new Date()) {
 	const offsetMin = -now.getTimezoneOffset();
+	if (tzCache && tzCache.offsetMin === offsetMin) return tzCache.value;
 	const sign = offsetMin >= 0 ? "+" : "-";
 	const abs = Math.abs(offsetMin);
 	const hh = String(Math.floor(abs / 60)).padStart(2, "0");
@@ -114,7 +139,9 @@ function timezoneInfo(now = new Date()) {
 	} catch {
 		label = "";
 	}
-	return { timezone: `UTC${sign}${hh}:${mm}`, tzLabel: label };
+	const value = { timezone: `UTC${sign}${hh}:${mm}`, tzLabel: label };
+	tzCache = { offsetMin, value };
+	return value;
 }
 
 /**
@@ -225,6 +252,11 @@ export function activate(host) {
 		}
 	};
 	const dataDir = typeof host.dataDir === "string" && host.dataDir ? host.dataDir : defaultDataDir();
+	// 价格状态缓存（声明必须在任何调用之前：priceStatus 在激活早期就会被徽章/路由用到）
+	const PRICE_STATUS_TTL_MS = 30_000;
+	let priceStatusCache = null;
+	/** overview 聚合记忆化：键里带 rollup.version，数据一变自动失效。 */
+	const aggCache = new Map();
 	const disposers = [];
 
 	// ── 设置快照：只在 activate / onSettingsChanged 读一次，热路径只用内存对象
@@ -260,12 +292,17 @@ export function activate(host) {
 	const { stateDir: dbDir, store, degraded, storeError } = openStoreSafely(stateDir, log);
 	const now = Date.now();
 	const rollup = createRollupIndex({
-		rows: loadRollupRows(store, now),
+		// 只同步载入最近 2 天的小时桶（几十行）。全量 45 天 2597 行一次解码 ≈ 110ms，
+		// 会把宿主事件循环顶穿；余下部分交给 hydrateRollup 分页合并。
+		rows: loadRollupRows(store, now, HYDRATE_SYNC_DAYS),
 		version: readNumber(store?.metaGet?.("rollup_version"), 0),
 		// 窗口超出小时桶保留期（45 天）时 aggregate 从库加载天桶。不传 store 则 90d / all 恒为 0。
 		store,
 		log,
 	});
+
+	// 历史小时桶后台补齐：不 await，activate 立刻返回
+	if (store) void hydrateRollup(store, rollup);
 
 	// ── 价格表（设置来自快照，热路径零文件读）
 	let priceBook = null;
@@ -300,6 +337,10 @@ export function activate(host) {
 				onDelta: (version) => {
 					scheduleBroadcast(version);
 					scheduleBadge();
+				},
+				// 迁移/重算后索引被整体重建，天桶缓存被清空 → 立刻分页预置，别让首个 90d 请求现场解码
+				onIndexReloaded: () => {
+					if (store) void primeDayRowsPaged(store, rollup);
 				},
 			});
 			disposers.push(host.effect?.("usage-ledger:worker", () => importer?.dispose?.()) ?? (() => importer?.dispose?.()));
@@ -451,23 +492,34 @@ export function activate(host) {
 		guard(async (req) => {
 			if (!store) return needStore();
 			const q = req?.query ?? {};
-			const win = resolveRange(q);
 			const granRaw = GRAN_KEYS.includes(String(q.gran)) ? String(q.gran) : "auto";
-			const gran = granRaw === "auto" ? autoGran(win.fromMs, win.toMs) : granRaw;
+			const win = resolveRange(q, Date.now(), { gran: granRaw });
+			const gran = win.gran ?? autoGran(win.fromMs, win.toMs);
+			const winAligned = alignWindowToGran(win.fromMs, win.toMs, win.alignGran ?? "1h");
 			const bad = rejectRange(q);
 			if (bad) return bad;
 			// 迁移在 worker 里跑完后靠消息重建索引。消息丢了的话小时桶是空的，30 天窗口会显示 0。
 			if ((rollup.stats?.().hourBuckets ?? 1) === 0 && (store.stats?.().calls ?? 0) > 0) importer?.reload?.();
 			const filters = resolveFilters(q);
-			const agg = rollup.aggregate({
-				fromMs: win.fromMs,
-				toMs: win.toMs,
+			// 同一版本 + 同一窗口 + 同一筛选的聚合结果不会变（任何新数据都会 bump rollup.version），
+			// 直接记忆化：90 天窗口实测 54ms，命中后 <1ms。切换视图/窗口来回点时全靠它。
+			const aggKey = `${rollup.version}|${winAligned.fromMs}|${winAligned.toMs}|${gran}|${JSON.stringify(filters)}|${rollup.maxBuckets ?? 240}`;
+			const cachedAgg = aggCache.get(aggKey);
+			// 只缓存聚合结果本身：freshness / 价格状态 / 时间戳必须每次重算，否则「数据新鲜度」会冻住
+			const agg = cachedAgg ? cachedAgg.agg : rollup.aggregate({
+				fromMs: winAligned.fromMs,
+				toMs: winAligned.toMs,
 				gran,
 				filters: storeFilters(filters),
-				maxBuckets: 720,
+				// 240 = 图表 MAX_POINTS：再多点客户端也要降采样，多算纯浪费
+				maxBuckets: 240,
 				topLimit: 50,
 			});
-			return {
+			if (!cachedAgg) {
+				aggCache.set(aggKey, { at: Date.now(), agg });
+				if (aggCache.size > 8) aggCache.delete(aggCache.keys().next().value);
+			}
+			const payload = {
 				ok: true,
 				version: rollup.version,
 				range: {
@@ -488,6 +540,7 @@ export function activate(host) {
 				filters: agg.filters ?? refFilters(),
 				prices: priceStatus(),
 			};
+			return payload;
 		}),
 	);
 
@@ -650,11 +703,7 @@ export function activate(host) {
 		const off = host.onSettingsChanged?.(() => {
 			settings = snapshotSettings();
 			priceBook?.invalidate?.();
-			try {
-				priceBook?.ensureFresh?.();
-			} catch {
-				/* ignore */
-			}
+			schedulePriceRefresh(1_000);
 			if (importer?.setSessionsRoot) {
 				importer.setSessionsRoot(resolveSessionsRoot({ settings, home: homedir() }).root);
 			}
@@ -666,11 +715,40 @@ export function activate(host) {
 	}
 
 	// ── 价格表后台刷新（缓存缺失/过期才联网；失败只记日志）
-	try {
-		priceBook?.ensureFresh?.();
-	} catch (err) {
-		log("warn", "价格表刷新调度失败：", String(err?.message ?? err));
+	//
+	// 不能在激活时立刻刷：`fetchPriceSources` 要在主线程 JSON.parse 三个源（LiteLLM 一份就上 MB），
+	// CPU profile 实测单次 197ms，正好落在迁移期间，把宿主事件循环顶穿。
+	// 改成等导入/迁移都空闲后再刷；导入进行中每 30 秒重试一次，最多 10 次。
+	const PRICE_REFRESH_DELAY_MS = 15_000;
+	const PRICE_REFRESH_RETRY_MS = 30_000;
+	let priceRefreshTimer = null;
+	let priceRefreshTries = 0;
+	function importBusy() {
+		const phase = String(importer?.status?.()?.phase ?? "");
+		return phase === "migrating" || phase === "migrated" || phase === "importing" || phase === "scanning" || phase === "recalc";
 	}
+	function schedulePriceRefresh(delay = PRICE_REFRESH_DELAY_MS) {
+		if (priceRefreshTimer || !priceBook?.ensureFresh) return;
+		priceRefreshTimer = setTimeout(() => {
+			priceRefreshTimer = null;
+			try {
+				if (importBusy()) {
+					if (priceRefreshTries++ < 10) schedulePriceRefresh(PRICE_REFRESH_RETRY_MS);
+					return;
+				}
+				priceBook.ensureFresh?.();
+			} catch (err) {
+				log("warn", "价格表刷新调度失败：", String(err?.message ?? err));
+			}
+		}, delay);
+		// 定时器不许拖住宿主退出
+		priceRefreshTimer?.unref?.();
+	}
+	disposers.push(() => {
+		if (priceRefreshTimer) clearTimeout(priceRefreshTimer);
+		priceRefreshTimer = null;
+	});
+	schedulePriceRefresh();
 
 	// ── 启动导入：先迁移 v2 账本，再增量导入（都在 worker 里，不阻塞主线程）
 	if (importer) {
@@ -754,16 +832,64 @@ export function activate(host) {
 		}
 	}
 
-	function loadRollupRows(s, nowMs) {
+	function loadRollupRows(s, nowMs, days = RETAIN_DAYS) {
 		if (!s) return [];
 		const rows = [];
 		try {
-			const hourRows = s.rollupRows({ fromMs: nowMs - RETAIN_DAYS * 86_400_000, toMs: nowMs, gran: "hour" });
+			const hourRows = s.rollupRows({ fromMs: nowMs - days * 86_400_000, toMs: nowMs, gran: "hour" });
 			for (const r of hourRows) rows.push(r);
 		} catch (err) {
 			log("warn", "小时桶载入失败：", String(err?.message ?? err));
 		}
 		return rows;
+	}
+
+	/**
+	 * 把「刚载入的那几天之外」的小时桶分页补进内存索引。
+	 * 每页解码后用 setImmediate 让出事件循环，单次阻塞 <16ms；合并是增量的，
+	 * 期间看板拿到的是「部分历史」，比整体卡住 110ms 更可接受。
+	 */
+	/** 分页读天桶并预置进索引（每页 400 行，页间让出事件循环）。 */
+	async function primeDayRowsPaged(s, index, nowMs = Date.now(), pageSize = 400) {
+		if (!s || typeof index?.primeDayRows !== "function") return 0;
+		const dayRows = [];
+		for (let offset = 0; ; offset += pageSize) {
+			const page = s.rollupRows({ fromMs: 0, toMs: nowMs, gran: "day", limit: pageSize, offset });
+			if (!page.length) break;
+			for (let i = 0; i < page.length; i++) dayRows.push(page[i]);
+			if (page.length < pageSize) break;
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		index.primeDayRows(dayRows);
+		return dayRows.length;
+	}
+
+	async function hydrateRollup(s, index, nowMs = Date.now()) {
+		if (!s || !index) return;
+		const pageSize = 400;
+		const sinceMs = nowMs - RETAIN_DAYS * 86_400_000;
+		let merged = 0;
+		try {
+			for (let offset = 0; ; offset += pageSize) {
+				const page = s.rollupRows({ fromMs: sinceMs, toMs: nowMs, gran: "hour", limit: pageSize, offset });
+				if (!page.length) break;
+				index.applyDelta(page);
+				merged += page.length;
+				if (page.length < pageSize) break;
+				await new Promise((resolve) => setImmediate(resolve));
+			}
+			// 天桶同样分页读好再预置：首次 90d/all 请求否则要现场解码 977 行（实测 29ms）
+			await primeDayRowsPaged(s, index, nowMs);
+			// 价格状态预热（解析 14–80 个模型 ≈ 7ms），别让首次 overview 现场付
+			priceStatus();
+			if (merged > 0) {
+				const version = index.bump();
+				s.metaSet?.("rollup_version", String(version));
+				scheduleBroadcast(version);
+			}
+		} catch (err) {
+			log("warn", "历史小时桶补齐失败（看板仍可用）：", String(err?.message ?? err));
+		}
 	}
 
 	function readNumber(v, fallback) {
@@ -803,7 +929,26 @@ export function activate(host) {
 		};
 	}
 
+	// 价格状态（含每个模型的报价）每次请求都要，但只在价格表版本/引用集变化时才需要重算。
+	// 实测解析 80 个模型 ≈ 8ms，占 90d overview 预算的一截，所以按「价格版本 + 模型引用数」缓存 30 秒。
 	function priceStatus() {
+		const key = `${priceBook?.version ?? -1}|${(() => {
+			try {
+				return store?.refList?.("model")?.length ?? 0;
+			} catch {
+				return -1;
+			}
+		})()}`;
+		const at = Date.now();
+		if (priceStatusCache && priceStatusCache.key === key && at - priceStatusCache.at < PRICE_STATUS_TTL_MS) {
+			return priceStatusCache.value;
+		}
+		const value = priceStatusUncached();
+		priceStatusCache = { key, at, value };
+		return value;
+	}
+
+	function priceStatusUncached() {
 		try {
 			const s = priceBook?.status?.() ?? null;
 			return s

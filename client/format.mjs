@@ -22,9 +22,9 @@ export function fmtInt(v) {
 	const n = numOrNull(v);
 	if (n === null) return DASH;
 	const a = Math.abs(n);
+	if (a >= 1e12) return `${(n / 1e12).toFixed(2)}T`;
 	if (a >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
 	if (a >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
-	if (a >= 1e4) return `${(n / 1e3).toFixed(1)}k`;
 	if (a >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
 	return String(Math.round(n));
 }
@@ -43,7 +43,11 @@ export function fmtMs(v) {
 	if (n < 1000) return `${Math.round(n)}ms`;
 	if (n < 10_000) return `${(n / 1000).toFixed(2)}s`;
 	if (n < 60_000) return `${(n / 1000).toFixed(1)}s`;
-	if (n < 3_600_000) return `${Math.floor(n / 60_000)}m${String(Math.round((n % 60_000) / 1000)).padStart(2, "0")}s`;
+	// 秒数先取整再进位，否则 119.6s 会被写成「1m60s」
+	if (n < 3_600_000) {
+		const total = Math.round(n / 1000);
+		return `${Math.floor(total / 60)}m${String(total % 60).padStart(2, "0")}s`;
+	}
 	return `${Math.floor(n / 3_600_000)}h${String(Math.round((n % 3_600_000) / 60_000)).padStart(2, "0")}m`;
 }
 
@@ -91,6 +95,7 @@ export function fmtTokps(v) {
 export function fmtCost(amount, opts = {}) {
 	const n = numOrNull(amount);
 	if (n === null) return DASH;
+	// 小于 1 美元给 4 位（分币级成本要看得见），其余两位；不要出现「$31」把 $30.95 抹掉
 	const body = `$${n.toFixed(n < 1 ? 4 : 2)}`;
 	if (opts.lowerBound) return `≥${body}`;
 	return opts.estimate ? `≈${body}` : body;

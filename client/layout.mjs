@@ -439,7 +439,6 @@ export function buildSkeleton(root) {
 				topProjects,
 			]),
 		]),
-		sentinel,
 	]);
 	root.appendChild(chartView);
 
@@ -478,6 +477,7 @@ export function buildSkeleton(root) {
 		]),
 		h("div", { class: "cps-tbl-wrap" }, [table]),
 		h("div", { class: "cps-empty cps-hidden", attrs: { "data-k": "table.empty" } }),
+		sentinel,
 	]);
 	root.appendChild(tableView);
 

@@ -191,7 +191,10 @@ const ZH = {
 		phase: {
 			idle: "空闲",
 			scanning: "扫描文件",
+			migrating: "迁移旧账本",
+			migrated: "迁移完成",
 			importing: "导入中",
+			recalc: "重算汇总",
 			paused: "已暂停",
 			done: "已完成",
 			error: "出错",
@@ -222,6 +225,11 @@ const ZH = {
 			title: "当前环境没有 node:sqlite",
 			desc: "账本数据库依赖 Node ≥ 22.13 的内建 SQLite，这个宿主环境缺少它，v3 读路径无法启用。",
 			hint: "升级宿主 Node 到 22.13+ 后重启；在此之前可以继续用 v2 账本数据。",
+		},
+		"no-store": {
+			title: "账本打不开",
+			desc: "插件打不开本地账本数据库（权限、文件被占用或磁盘问题），统计不可用。",
+			hint: "确认 <dataDir>/plugin-data/usage-ledger/ 可写后重启宿主；数据不会因为打不开而丢失。",
 		},
 		"no-fs-read": {
 			title: "读不到会话目录",
@@ -466,7 +474,10 @@ const EN = {
 		phase: {
 			idle: "idle",
 			scanning: "scanning",
+			migrating: "migrating legacy ledger",
+			migrated: "migration done",
 			importing: "importing",
+			recalc: "recomputing rollups",
 			paused: "paused",
 			done: "done",
 			error: "error",
@@ -497,6 +508,11 @@ const EN = {
 			title: "node:sqlite is unavailable",
 			desc: "The ledger database needs Node ≥ 22.13 built-in SQLite. This host does not provide it, so the v3 read path cannot start.",
 			hint: "Upgrade the hosting Node to 22.13+ and restart; v2 ledger data keeps working meanwhile.",
+		},
+		"no-store": {
+			title: "Cannot open the ledger",
+			desc: "The plugin cannot open the local ledger database (permissions, file lock, or disk). Stats are unavailable.",
+			hint: "Make sure <dataDir>/plugin-data/usage-ledger/ is writable, then restart the host. No data is lost by failing to open.",
 		},
 		"no-fs-read": {
 			title: "Cannot read the sessions directory",

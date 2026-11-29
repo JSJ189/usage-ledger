@@ -606,26 +606,29 @@ function renderKpis(d) {
 	const costAmount = F.numOrNull(cost.amount);
 	const estimateShare = F.numOrNull(cost.estimateShare);
 	const unpriced = F.numOrNull(cost.unpricedCalls) ?? 0;
+	// 悬停说明挂在卡片节点本身（骨架只有 label/value/note，没有 .title 节点）
+	const titles = {};
 	values["kpi.calls.value"] = F.fmtCount(calls);
 	values["kpi.calls.note"] = d.kpi.callsNote(F.fmtCount(ok), F.fmtCount(error));
-	values["kpi.calls.title"] = `${d.kpi.calls}：${F.fmtCount(calls)}（成功 ${F.fmtCount(ok)} · 失败 ${F.fmtCount(error)} · 未收全 ${F.fmtCount(incomplete)} · 取消 ${F.fmtCount(aborted)}）`;
+	titles.calls = `${d.kpi.calls}：${F.fmtCount(calls)}（成功 ${F.fmtCount(ok)} · 失败 ${F.fmtCount(error)} · 未收全 ${F.fmtCount(incomplete)} · 取消 ${F.fmtCount(aborted)}）`;
 	values["kpi.successRate.value"] = F.fmtRate(kpi.successRate);
 	values["kpi.successRate.note"] = d.kpi.successNote(F.fmtCount(ok), F.fmtCount(denom));
-	values["kpi.successRate.title"] = d.kpi.successNote(F.fmtCount(ok), F.fmtCount(denom));
+	titles.successRate = d.kpi.successNote(F.fmtCount(ok), F.fmtCount(denom));
 	values["kpi.ttft.value"] = `${F.fmtMs(ttft.p50)} / ${F.fmtMs(ttft.p90)}`;
 	values["kpi.ttft.note"] = d.kpi.ttftNote(F.fmtCount(ttft.samples ?? 0), F.fmtRate(ttft.coverage));
-	values["kpi.ttft.title"] = `${d.kpi.ttftApprox}${ttft.approx === false ? "（exact）" : ""}`;
+	titles.ttft = `${d.kpi.ttftApprox}${ttft.approx === false ? "（exact）" : ""}`;
 	values["kpi.latency.value"] = `${F.fmtMs(e2e.p50)} / ${F.fmtMs(e2e.p90)}`;
 	values["kpi.latency.note"] = d.kpi.latencyNote(F.fmtCount(e2e.samples ?? 0));
-	values["kpi.latency.title"] = d.kpi.latencyNote(F.fmtCount(e2e.samples ?? 0));
+	titles.latency = d.kpi.latencyNote(F.fmtCount(e2e.samples ?? 0));
 	values["kpi.tokps.value"] = F.fmtTokps(kpi.tokPerSec);
 	values["kpi.tokps.note"] = d.kpi.tokpsNote(F.fmtTokps(kpi.tokPerSecMean), F.fmtCount(kpi.tokPerSecSamples ?? 0));
-	values["kpi.tokps.title"] = d.kpi.tokpsNote(F.fmtTokps(kpi.tokPerSecMean), F.fmtCount(kpi.tokPerSecSamples ?? 0));
+	titles.tokps = d.kpi.tokpsNote(F.fmtTokps(kpi.tokPerSecMean), F.fmtCount(kpi.tokPerSecSamples ?? 0));
 	values["kpi.cost.value"] = F.fmtCost(costAmount, { lowerBound: Boolean(cost.isLowerBound) && unpriced > 0 });
 	values["kpi.cost.note"] = costAmount === null
 		? d.kpi.costNone
 		: d.kpi.costNote(estimateShare === null ? "--" : F.fmtShare(estimateShare), unpriced);
-	values["kpi.cost.title"] = `${d.kpi.cost}：SDK ${F.fmtCost(cost.sdkAmount)} + 估算 ${F.fmtCost(cost.estimatedAmount, { estimate: true })} · token ${F.fmtInt(tokens.total)}`;
+	titles.cost = `${d.kpi.cost}：SDK ${F.fmtCost(cost.sdkAmount)} + 估算 ${F.fmtCost(cost.estimatedAmount, { estimate: true })} · token ${F.fmtInt(tokens.total)}`;
+	for (const id of Object.keys(titles)) values[`kpi.${id}`] = { title: titles[id] };
 	patch(runtime.root, values);
 
 	const tail = series.slice(-24);
@@ -634,8 +637,9 @@ function renderKpis(d) {
 	runtime.sparks.get("e2eP50")?.update(tail.map((p) => p.e2eP50), "var(--green, #34d399)");
 	runtime.sparks.get("success")?.update(
 		tail.map((p) => {
-			const calls = F.numOrNull(p.calls) ?? 0;
-			return calls > 0 ? (F.numOrNull(p.ok) ?? 0) / calls : null;
+			// 与 KPI successRate 同分母：取消/未收全不算「已回答」
+			const answered = (F.numOrNull(p.ok) ?? 0) + (F.numOrNull(p.error) ?? 0);
+			return answered > 0 ? (F.numOrNull(p.ok) ?? 0) / answered : null;
 		}),
 		"var(--green, #34d399)",
 	);
@@ -654,7 +658,7 @@ function renderKpis(d) {
 function renderCharts(d) {
 	const st = runtime.state;
 	const data = st.data;
-	const sig = `${data?.version ?? -1}|${querySig(st.query)}|${st.lang}|${data?.series?.length ?? 0}`;
+	const sig = `${data?.version ?? -1}|${querySig(st.query)}|${st.lang}|${data?.series?.length ?? 0}|${st.phase ?? ""}`;
 	if (sig === runtime.chartSig) return;
 	runtime.chartSig = sig;
 	const gran = data?.range?.gran ?? "1h";
@@ -725,11 +729,8 @@ function renderModelTokens(d) {
 			const cells = nodes[0].children;
 			const tok = item?.tokens ?? {};
 			const speed = F.fmtTokps(item?.tokPerSec);
-			const speedNote = d.top.speedNote(
-				F.fmtCount(item?.outTokTput ?? tok.output),
-				F.fmtMs(item?.genMs),
-				F.fmtCount(item?.calls),
-			);
+			// 分子必须是算 tokPerSec 用的那个值（outTokTput），否则「悬停解释」与单元格对不上
+			const speedNote = d.top.speedNote(F.fmtCount(item?.outTokTput ?? 0), F.fmtMs(item?.genMs), F.fmtCount(item?.calls));
 			const values = [
 				item?.name ?? "",
 				F.fmtCount(item?.calls),
@@ -1302,7 +1303,7 @@ function onClick(event) {
 		return;
 	}
 	// 点击空白处关闭弹层
-	if (!target.closest(".cps-pop") && !target.closest('[data-act="toggle-status"]')) {
+	if (!target.closest(".cps-pop") && !target.closest('[data-act="toggle-status"]') && !target.closest('[data-act="toggle-cols"]')) {
 		if (runtime.state.table.statusOpen || runtime.state.table.showCols) {
 			runtime.state.table.statusOpen = false;
 			runtime.state.table.showCols = false;
@@ -1335,6 +1336,7 @@ function onClick(event) {
 		case "refresh":
 			void loadOverview();
 			void loadImportStatus();
+			if (runtime.state?.view === "table") ensureRecords();
 			return;
 		case "prices-refresh":
 			void refreshPrices();
