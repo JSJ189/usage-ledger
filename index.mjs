@@ -319,7 +319,8 @@ export function activate(host) {
 			log,
 			now: () => Date.now(),
 		});
-		priceBook.load?.();
+		// 惰性加载：activate 尾部别塞 JSON.parse(987KB)。首次 resolvePrice 会自己 load，
+		// hydrateRollup 里也会主动预热一次价格状态。
 	} catch (err) {
 		log("warn", "价格表初始化失败（成本只显示 SDK 值）：", String(err?.message ?? err));
 		priceBook = null;

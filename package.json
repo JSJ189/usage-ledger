@@ -1,6 +1,6 @@
 {
   "name": "pi-web-ui-plugin-usage-ledger",
-  "version": "3.1.2",
+  "version": "3.1.3",
   "private": false,
   "description": "keel（原 pi-web-ui）界面插件：记录宿主自己的每次模型调用（预聚合 rollup + SQLite，范围切换毫秒级；历史会话在 worker 线程导入，可暂停/继续），按模型统计 TTFT / 延迟 / 速度 / 缓存命中率 / token / 成本，缺价按公开价格表估算",
   "license": "MIT",
