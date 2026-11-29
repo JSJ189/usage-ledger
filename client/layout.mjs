@@ -57,7 +57,12 @@ const CSS = `
 .cps-tab { border-right: 1px solid var(--border, #2a2e3a); }
 .cps-tab:last-child { border-right: 0; }
 .cps-tab:hover:not(.on) { color: var(--text, #e6e8ef); }
-.cps-tab.on, .cps-tab[aria-selected="true"] { background: var(--accent, #8b5cf6); color: var(--accent-contrast, #fff); }
+.cps-tab.on, .cps-tab[aria-selected="true"] {
+	/* 实心 accent + 白字在亮色主题下只有 2.28:1（实测）：改成 accent 色调底 + accent 前景 */
+	background: color-mix(in srgb, var(--accent, #8b5cf6) 16%, transparent);
+	color: var(--accent, #8b5cf6);
+	box-shadow: inset 0 -2px 0 var(--accent, #8b5cf6);
+}
 .cps-btn {
 	background: var(--bg-elev2, #1a1d26); color: var(--text, #e6e8ef);
 	border: 1px solid var(--border, #2a2e3a); border-radius: 8px;
@@ -117,7 +122,7 @@ const CSS = `
 }
 .cps-card .k { color: var(--text-dim, #8b90a0); font-size: 11.5px; }
 .cps-card .v { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.cps-card .n { color: var(--text-faint, #6b7080); font-size: 11px; overflow-wrap: anywhere; }
+.cps-card .n { color: var(--text-dim, #8b90a0); font-size: 11px; overflow-wrap: anywhere; }
 .cps-card .cps-spark-host { height: 22px; margin-top: 4px; }
 .cps-card .cps-spark { display: block; width: 100%; height: 22px; opacity: .85; }
 .cps-card[title] { cursor: help; }
@@ -150,9 +155,9 @@ const CSS = `
 }
 .cps-panel > header { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .cps-panel h3 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--text, #e6e8ef); }
-.cps-panel .cps-panel-sub { color: var(--text-faint, #6b7080); font-size: 11px; overflow-wrap: anywhere; }
+.cps-panel .cps-panel-sub { color: var(--text-dim, #8b90a0); font-size: 11px; overflow-wrap: anywhere; }
 .cps-grid2 { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
-.cps-hint { color: var(--text-faint, #6b7080); font-size: 11px; margin-top: 4px; overflow-wrap: anywhere; }
+.cps-hint { color: var(--text-dim, #8b90a0); font-size: 11px; margin-top: 4px; overflow-wrap: anywhere; }
 
 /* ── 图表 */
 .cps-chart { position: relative; min-width: 0; }
@@ -161,7 +166,7 @@ const CSS = `
 .cps-crosshair { pointer-events: none; }
 .cps-chart-empty {
 	display: flex; align-items: center; justify-content: center; min-height: 120px;
-	color: var(--text-faint, #6b7080); font-size: 12px; text-align: center;
+	color: var(--text-dim, #8b90a0); font-size: 12px; text-align: center;
 }
 .cps-chart-empty.cps-skel {
 	min-height: 132px; border-radius: 8px;
@@ -175,13 +180,14 @@ const CSS = `
 	position: absolute; top: 4px; transform: translateX(-50%); pointer-events: none; z-index: 5;
 	background: color-mix(in srgb, var(--bg, #14161d) 92%, #000);
 	border: 1px solid var(--border, #2a2e3a); border-radius: 8px; padding: 6px 9px;
-	font-size: 11.5px; min-width: 150px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+	font-size: 11.5px; min-width: 120px; max-width: min(240px, calc(100% - 16px));
+	overflow-wrap: anywhere; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
 }
 .cps-tip-head { color: var(--text, #e6e8ef); font-weight: 600; margin-bottom: 3px; font-variant-numeric: tabular-nums; }
 .cps-tip-rows { display: flex; flex-direction: column; gap: 1px; }
 .cps-tip-row { display: flex; justify-content: space-between; gap: 12px; color: var(--text-dim, #8b90a0); }
 .cps-tip-row .cps-tip-v { color: var(--text, #e6e8ef); font-variant-numeric: tabular-nums; }
-.cps-tip-row.cps-tip-note { color: var(--text-faint, #6b7080); font-size: 10.5px; }
+.cps-tip-row.cps-tip-note { color: var(--text-dim, #8b90a0); font-size: 11px; }
 .cps-legend { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
 .cps-legend-item {
 	display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
@@ -196,13 +202,20 @@ const CSS = `
 .cps-rank { display: flex; flex-direction: column; gap: 5px; }
 .cps-rank-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; font-size: 12px; }
 .cps-rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cps-rank-meta { color: var(--text-faint, #6b7080); font-size: 11px; font-variant-numeric: tabular-nums; }
+.cps-rank-meta { color: var(--text-dim, #8b90a0); font-size: 11px; font-variant-numeric: tabular-nums; }
 .cps-rank-track { grid-column: 1 / -1; height: 5px; border-radius: 999px; background: var(--border, #2a2e3a); overflow: hidden; }
 .cps-rank-track > i { display: block; height: 100%; background: var(--accent, #8b5cf6); border-radius: 999px; }
-.cps-rank-empty, .cps-empty { color: var(--text-faint, #6b7080); font-size: 12px; padding: 10px 0; text-align: center; }
+.cps-rank-empty, .cps-empty { color: var(--text-dim, #8b90a0); font-size: 12px; padding: 10px 0; text-align: center; }
 
 /* ── 表格 */
-.cps-tbl-wrap { overflow: auto; max-height: 60vh; min-width: 0; }
+.cps-tbl-wrap { overflow: auto; max-height: 60vh; min-width: 0; overscroll-behavior-x: contain; }
+/* 首列粘住：滚到最右也要看得见「这是哪个模型」 */
+.cps-tbl th:first-child, .cps-tbl td:first-child {
+	position: sticky; left: 0; z-index: 1;
+	background: var(--bg-elev2, #1a1d26); max-width: 220px;
+	overflow: hidden; text-overflow: ellipsis;
+}
+.cps-tbl thead th:first-child { z-index: 3; }
 .cps-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
 .cps-tbl th, .cps-tbl td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--border, #2a2e3a); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cps-tbl th:first-child, .cps-tbl td:first-child { text-align: left; }
@@ -222,25 +235,31 @@ const CSS = `
 	font-size: 11.5px;
 }
 .cps-detail b { color: var(--text, #e6e8ef); font-weight: 600; }
-.cps-badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; }
-.cps-badge.ok { background: color-mix(in srgb, var(--green, #34d399) 22%, transparent); color: var(--green, #34d399); }
-.cps-badge.bad { background: color-mix(in srgb, var(--red, #f87171) 22%, transparent); color: var(--red, #f87171); }
-.cps-badge.warn { background: color-mix(in srgb, var(--amber, #f59e0b) 22%, transparent); color: var(--amber, #f59e0b); }
+.cps-badge {
+	display: inline-flex; align-items: center; gap: 5px;
+	padding: 1px 7px; border-radius: 999px; font-size: 11px;
+	background: var(--border, #2a2e3a); color: var(--text-dim, #8b90a0);
+}
+/* 语义色放在小圆点上，文字保持中性色 —— 色块文字在亮色主题里实测只有 1.47:1 */
+.cps-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.cps-badge.ok::before { background: var(--green, #34d399); }
+.cps-badge.bad::before { background: var(--red, #f87171); }
+.cps-badge.warn::before { background: var(--amber, #f59e0b); }
 .cps-badge.mute { background: var(--border, #2a2e3a); color: var(--text-dim, #8b90a0); }
-.cps-tbl-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-faint, #6b7080); }
+.cps-tbl-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-dim, #8b90a0); }
 .cps-tbl-bar .cps-spacer { min-width: 8px; }
 
 /* ── 导入 */
 .cps-import { display: flex; flex-direction: column; gap: 6px; }
 .cps-import-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
-.cps-import-meta { color: var(--text-faint, #6b7080); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.cps-foot { color: var(--text-faint, #6b7080); font-size: 11px; overflow-wrap: anywhere; display: flex; gap: 4px 12px; flex-wrap: wrap; }
+.cps-import-meta { color: var(--text-dim, #8b90a0); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cps-foot { color: var(--text-dim, #8b90a0); font-size: 11px; overflow-wrap: anywhere; display: flex; gap: 4px 12px; flex-wrap: wrap; }
 .cps-foot code { font-size: 11px; }
 .cps-btn-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .cps-tbl td.cps-tok-total { font-weight: 650; }
-.cps-tbl td.cps-price-missing { color: var(--text-faint, #6b7080); }
+.cps-tbl td.cps-price-missing { color: var(--text-dim, #8b90a0); }
 .cps-tbl td.cps-price-same { color: var(--text-dim, #8b90a0); }
-.cps-tbl td.cps-price-id { color: var(--text-faint, #6b7080); font-size: 11.5px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.cps-tbl td.cps-price-id { color: var(--text-dim, #8b90a0); font-size: 11.5px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
 .cps-src-ok { color: var(--green, #34d399); }
 .cps-src-bad { color: var(--red, #f87171); }
 `;

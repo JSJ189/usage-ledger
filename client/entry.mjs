@@ -550,7 +550,9 @@ function renderTruth(d) {
 function renderBanners(d) {
 	const st = runtime.state;
 	const err = st.ui.lastError;
-	const showError = Boolean(err);
+	// 有旧数据 ⇒ 软提示（stale）；没有数据 ⇒ 硬错误整页态。
+	// 旧实现 showError = Boolean(err) 恒真，banner.stale 永远不显示，刷新失败就拿「统计不可用」盖住完好数据。
+	const showError = Boolean(err) && !st.data;
 	const code = err?.code ?? "unknown";
 	const copy = d.errors[code] ?? d.errors.unknown;
 	patch(runtime.root, {
@@ -562,10 +564,12 @@ function renderBanners(d) {
 		"banner.error.hint": showError ? String(err?.hint || copy.hint) : "",
 		"banner.error.grant": { hidden: code !== "no-fs-read" },
 	});
-	const stale = st.phase === "stale" && !showError;
+	const stale = Boolean(err) && Boolean(st.data) && !showError;
 	patch(runtime.root, {
 		"banner.stale": { hidden: !stale },
-		"banner.stale.text": stale ? d.banner.staleAsOf(F.fmtTimeLocal(st.data?.freshness?.lastIngestAt)) : "",
+		"banner.stale.text": stale
+			? `${d.banner.staleAsOf(F.fmtTimeLocal(st.data?.freshness?.lastIngestAt))}${err?.reason ? ` · ${err.reason}` : ""}`
+			: "",
 	});
 	const importing = isImportRunning();
 	patch(runtime.root, { "banner.importing": { hidden: !importing } });
@@ -626,7 +630,11 @@ function renderKpis(d) {
 	values["kpi.cost.value"] = F.fmtCost(costAmount, { lowerBound: Boolean(cost.isLowerBound) && unpriced > 0 });
 	values["kpi.cost.note"] = costAmount === null
 		? d.kpi.costNone
-		: d.kpi.costNote(estimateShare === null ? "--" : F.fmtShare(estimateShare), unpriced);
+		: d.kpi.costNote(
+				estimateShare === null ? "--" : F.fmtShare(estimateShare),
+				unpriced,
+				F.numOrNull(cost.noUsageCalls) ?? 0,
+			);
 	titles.cost = `${d.kpi.cost}：SDK ${F.fmtCost(cost.sdkAmount)} + 估算 ${F.fmtCost(cost.estimatedAmount, { estimate: true })} · token ${F.fmtInt(tokens.total)}`;
 	for (const id of Object.keys(titles)) values[`kpi.${id}`] = { title: titles[id] };
 	patch(runtime.root, values);
@@ -982,7 +990,11 @@ function renderTable(d) {
 		return d.table.empty;
 	})();
 	patch(runtime.root, {
-		"table.empty": { text: emptyText, hidden: Boolean(st.records.items.length) || st.records.loading },
+		// 加载中要看得见：旧实现把空态整块藏起来，表格区只剩 28px 表头 + 「已取回 0 条」
+		"table.empty": {
+			text: st.records.loading && !st.records.items.length ? d.table.loading : emptyText,
+			hidden: Boolean(st.records.items.length),
+		},
 	});
 	const colSig = cols.map((col) => col.key).join(",");
 	pool(tbody, rows, {
@@ -1033,7 +1045,9 @@ function renderTable(d) {
 	const count = st.records.items.length;
 	const total = st.records.total;
 	patch(runtime.root, {
-		"table.count": `${d.table.loaded(F.fmtCount(count))}${total ? ` · ${d.table.total(F.fmtCount(total))}` : ""}`,
+		"table.count": st.records.loading
+			? d.table.loading
+			: `${d.table.loaded(F.fmtCount(count))}${total ? ` · ${d.table.total(F.fmtCount(total))}` : ""}`,
 		"table.hint": d.table.hint(F.fmtCount(count)),
 		"table.prev": { text: `‹ ${d.table.prev}`, disabled: st.records.stack.length === 0 || st.records.loading },
 		"table.next": { text: `${d.table.next} ›`, disabled: !st.records.nextCursor || st.records.loading },

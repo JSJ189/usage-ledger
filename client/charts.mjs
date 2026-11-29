@@ -104,14 +104,16 @@ const SPLIT_KEYS = new Set(["ok", "error", "incomplete", "other"]);
 export function createChart(host, cfg) {
 	const H = cfg.height ?? 172;
 	const PAD = { l: 50, r: 14, t: 14, b: 26 };
-	const innerW = VB_W - PAD.l - PAD.r;
+	// 视口宽度跟容器实宽走（1:1 像素），否则 SVG 缩放会把 10px 轴字压到 4–6px（实测 420px 面板）
+	let vbW = VB_W;
+	let innerW = vbW - PAD.l - PAD.r;
 	const innerH = H - PAD.t - PAD.b;
 	const yFmt = cfg.yKind === "ms" ? F.fmtAxisMs : F.fmtAxisNum;
 
 	const root = h("div", { class: "cps-chart", attrs: { "data-chart": cfg.key } });
 	const svgEl = svgNode("svg", {
 		class: "cps-chart-svg",
-		viewBox: `0 0 ${VB_W} ${H}`,
+		viewBox: `0 0 ${vbW} ${H}`,
 		role: "img",
 		tabindex: "0",
 		"aria-label": "",
@@ -283,7 +285,7 @@ export function createChart(host, cfg) {
 		grid.forEach((row, i) => {
 			const y = yOf(values[i]);
 			row.line.setAttribute("x1", String(PAD.l));
-			row.line.setAttribute("x2", String(VB_W - PAD.r));
+			row.line.setAttribute("x2", String(vbW - PAD.r));
 			row.line.setAttribute("y1", y.toFixed(1));
 			row.line.setAttribute("y2", y.toFixed(1));
 			row.text.setAttribute("x", String(PAD.l - 6));
@@ -306,7 +308,7 @@ export function createChart(host, cfg) {
 			node.classList.remove("cps-hidden");
 			const prev = idx > 0 ? state.points[idx - 1]?.t : undefined;
 			const x = xOf(idx);
-			node.setAttribute("x", clamp(x, PAD.l, VB_W - PAD.r).toFixed(1));
+			node.setAttribute("x", clamp(x, PAD.l, vbW - PAD.r).toFixed(1));
 			node.setAttribute("y", String(H - 8));
 			node.setAttribute("text-anchor", slot === 0 ? "start" : slot === indices.length - 1 ? "end" : "middle");
 			setText(node, F.fmtBucketTick(state.points[idx].t, state.gran, prev));
@@ -418,7 +420,7 @@ export function createChart(host, cfg) {
 				},
 			},
 		);
-		const x = (xOf(idx) / VB_W) * 100;
+		const x = (xOf(idx) / vbW) * 100;
 		tip.style.left = `${clamp(x, 14, 86)}%`;
 	}
 
@@ -496,7 +498,7 @@ export function createChart(host, cfg) {
 		const rect = svgEl.getBoundingClientRect();
 		const n = state.points.length;
 		if (!rect.width || n === 0) return -1;
-		const px = ((clientX - rect.left) / rect.width) * VB_W;
+		const px = ((clientX - rect.left) / rect.width) * vbW;
 		if (cfg.kind === "bars") {
 			const step = innerW / n;
 			return clamp(Math.floor((px - PAD.l) / step), 0, n - 1);
@@ -504,6 +506,24 @@ export function createChart(host, cfg) {
 		const step = n > 1 ? innerW / (n - 1) : 1;
 		return clamp(Math.round((px - PAD.l) / step), 0, n - 1);
 	}
+
+	let lastWidth = 0;
+	const applyWidth = (rawWidth) => {
+		const next = Math.max(320, Math.round(rawWidth || 0));
+		if (!next || Math.abs(next - lastWidth) < 8) return;
+		lastWidth = next;
+		vbW = next;
+		innerW = vbW - PAD.l - PAD.r;
+		svgEl.setAttribute("viewBox", `0 0 ${vbW} ${H}`);
+		render();
+	};
+	const resizeObserver =
+		typeof ResizeObserver === "function"
+			? new ResizeObserver((entries) => {
+					const w = entries?.[0]?.contentRect?.width;
+					if (w) applyWidth(w);
+				})
+			: null;
 
 	const onPointerMove = (event) => {
 		setHover(indexAt(event.clientX));
@@ -541,10 +561,21 @@ export function createChart(host, cfg) {
 			state.d = input.d;
 			state.loading = Boolean(input.loading);
 			state.hover = -1;
+			// 首次有数据时按容器实宽定视口（root 还没进 DOM 时 clientWidth 为 0）
+			if (!lastWidth) applyWidth(root.clientWidth || root.getBoundingClientRect?.().width || 0);
+			if (resizeObserver && !resizeObserver.__ulObserved) {
+				resizeObserver.observe(root);
+				resizeObserver.__ulObserved = true;
+			}
 			render();
 			return { factor: sampled.factor, points: sampled.points.length };
 		},
 		destroy() {
+			try {
+				resizeObserver?.disconnect();
+			} catch {
+				/* jsdom / 老浏览器没有 ResizeObserver */
+			}
 			svgEl.removeEventListener("pointermove", onPointerMove);
 			svgEl.removeEventListener("pointerleave", onPointerLeave);
 			svgEl.removeEventListener("keydown", onKeyDown);

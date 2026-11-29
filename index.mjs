@@ -71,16 +71,21 @@ export function resolveRange(query = {}, nowMs = Date.now(), opts = {}) {
 	// 窗口必须与桶对齐：overview 的 KPI 来自整桶相加，明细表和 CSV 来自逐条 ts。
 	// 不对齐时首尾桶被整桶计入（实测 30 天 calls +0.9%、成本 +4.8%，自定义窗口可差 5 倍）。
 	const requested = String(opts.gran ?? query.gran ?? "").trim();
-	const gran = !requested || requested === "auto" ? autoGran(base.fromMs, base.toMs) : requested;
-	// 对齐只能用「库里真实存在的桶」：rollup 只有小时桶与天桶，5m/15m/6h 是从小时桶再聚合出来的，
-	// 拿 5m 去对齐等于把窗口切成库里没有的边界（对齐无效，还会让 aggregate 降级报错）。
-	const alignGran = gran === "1d" ? "1d" : "1h";
+	let gran = !requested || requested === "auto" ? autoGran(base.fromMs, base.toMs) : requested;
+	// 小时桶只保留 45 天：窗口越过后 aggregate 只能用天桶算，
+	// 此时若还按小时对齐，KPI 会把「跨界那天的整日桶」算进来（实测与明细差 225 行）。
+	// 所以越过保留期一律降级到天桶对齐，并且所有路由（overview/records/export）走同一判据。
+	const crossesRetention = base.fromMs > 0 && base.fromMs < nowMs - RETAIN_DAYS * 86_400_000;
+	if (crossesRetention) gran = "1d";
+	const alignGran = gran === "1d" || crossesRetention ? "1d" : "1h";
 	const aligned = alignWindowToGran(base.fromMs, base.toMs, alignGran);
 	return {
 		key: base.key,
 		fromMs: aligned.fromMs,
 		toMs: aligned.toMs,
 		gran,
+		granRequested: requested || "auto",
+		granForced: crossesRetention && requested && requested !== "1d" && requested !== "auto",
 		alignGran,
 		granAuto: !requested || requested === "auto",
 		aligned: true,
@@ -528,7 +533,7 @@ export function activate(host) {
 					gran: agg.range?.gran ?? agg.gran ?? gran,
 					granRequested: gran,
 					granAuto: granRaw === "auto",
-					granDowngraded: Boolean(agg.range?.granDowngraded ?? agg.granDowngraded),
+					granDowngraded: Boolean(agg.range?.granDowngraded ?? agg.granDowngraded) || win.granForced === true,
 					truncated: Boolean(agg.range?.truncated ?? agg.truncated),
 					...timezoneInfo(),
 				},
@@ -631,7 +636,8 @@ export function activate(host) {
 		guard(async () => {
 			if (!priceBook) return { ok: false, code: "no-prices", reason: "价格表不可用" };
 			const status = await priceBook.refresh();
-			importer?.reprice?.();
+			// 价格表变了：旧版本估算也要按新价重算，不只是救「无价」的那些
+			importer?.reprice?.({ refreshEstimates: true });
 			return { ok: true, prices: status, repricing: true };
 		}),
 	);
@@ -649,7 +655,7 @@ export function activate(host) {
 			const format = String(q.format ?? "csv").toLowerCase() === "json" ? "json" : "csv";
 			const header =
 				format === "csv"
-					? "\uFEFFtime,model,provider,project,status,origin,input,output,cacheRead,cacheWrite,total,promptTok,cacheHitRate,cost,costSource,ttft_ms,gen_ms,e2e_ms,stopReason,sessionId\n"
+					? "\uFEFFtimeLocal,model,provider,project,status,origin,input,output,cacheRead,cacheWrite,total,promptTok,cacheHitRate,cost,costSource,ttft_ms,gen_ms,e2e_ms,stopReason,sessionId\n"
 					: "";
 			res?.setHeader?.("Content-Type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8");
 			res?.setHeader?.("Content-Disposition", `attachment; filename="usage-ledger-${win.key}.${format}"`);
@@ -658,7 +664,7 @@ export function activate(host) {
 			let first = true;
 			let written = 0;
 			for (;;) {
-				const page = store.queryRecords({ fromMs: win.fromMs, toMs: win.toMs, filters, cursor, limit: 200 });
+				const page = store.queryRecords({ fromMs: win.fromMs, toMs: win.toMs, filters, cursor, limit: 100 });
 				if (!page.items.length) break;
 				let chunk = "";
 				for (const r of page.items) {
@@ -669,7 +675,7 @@ export function activate(host) {
 					written++;
 				}
 				res?.write?.(chunk);
-				if (!page.nextCursor || page.items.length < 200) break;
+				if (!page.nextCursor || page.items.length < 100) break;
 				cursor = page.nextCursor;
 				// 让出事件循环，别把主线程按住
 				await new Promise((r) => setImmediate(r));
@@ -850,7 +856,7 @@ export function activate(host) {
 	 * 期间看板拿到的是「部分历史」，比整体卡住 110ms 更可接受。
 	 */
 	/** 分页读天桶并预置进索引（每页 400 行，页间让出事件循环）。 */
-	async function primeDayRowsPaged(s, index, nowMs = Date.now(), pageSize = 400) {
+	async function primeDayRowsPaged(s, index, nowMs = Date.now(), pageSize = 200) {
 		if (!s || typeof index?.primeDayRows !== "function") return 0;
 		const dayRows = [];
 		for (let offset = 0; ; offset += pageSize) {
@@ -866,7 +872,7 @@ export function activate(host) {
 
 	async function hydrateRollup(s, index, nowMs = Date.now()) {
 		if (!s || !index) return;
-		const pageSize = 400;
+		const pageSize = 200;
 		const sinceMs = nowMs - RETAIN_DAYS * 86_400_000;
 		let merged = 0;
 		try {
@@ -1023,13 +1029,17 @@ function safeSize(path) {
 
 function csvCell(v) {
 	if (v === null || v === undefined) return "";
-	const s = String(v);
-	return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+	let s = String(v);
+	// Excel/Sheets 会把 = + - @ 开头的单元格当公式执行（模型名、项目名都来自外部数据）
+	if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+	// \r 单独出现（脏数据、老式换行）也必须加引号，否则整行会串
+	return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 function csvRow(r) {
 	return [
-		new Date(Number(r.ts) || 0).toISOString(),
+		// 本地时间（看板上显示同一口径），不再甩 UTC ISO 让别人自己对时区
+		new Date(Number(r.ts) || 0).toLocaleString("sv-SE").replace(" ", "T"),
 		csvCell(r.model),
 		csvCell(r.provider),
 		csvCell(r.project),
