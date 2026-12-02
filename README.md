@@ -63,6 +63,16 @@ keel install JSJ189/usage-ledger
 - 幂等：同一会话重复导入不会重复计账（`entry_key` 唯一索引）。
 - 活跃会话不断增长不会让导入「永远跑不完」：只看本批有没有净新增，无进展就指数退避（100ms → 2s → 10s → 60s → 300s）。
 
+## universal 引擎（agy / claude / codex / opencode / dsh）
+
+宿主对 universal 引擎**只发** `run_start` / `turn_start` / `turn_first_token` / `turn_end` / `run_end`，不发带 `model` / `usageCost` 的 `message`（那条路径只有 pi 引擎走）。所以这些引擎的用量不从事件里来，而是从会话快照补：
+
+- 读 `<dataDir>/universal-sessions/<engine>/<hash>/<conversation>.json` 的累计 `stats.tokens`，按「本次 − 上次」算增量；
+- 增量**摊回该会话已经落下的 live 行**：请求次数、时间戳、TTFT / E2E 是宿主报的真值，token 与成本按行数均摊（总量精确，单行是估计）；没有 live 行才补一条 `origin=backfill` 的聚合行；
+- 触发：`run_end` / `turn_end` 后 2 秒、导入批次结束后、每 2 分钟兜底轮询；文件没变（`size + mtimeMs`）就不重复解析。
+- **agy 的模型名**：agy 回报给宿主的一律是 `"default"`，真名从它自己的 `~/.gemini/antigravity-cli/conversations/<driverSessionId>.db` 的 `gen_metadata` protobuf 里扫（实测 `gemini-4-neon`）。这是按字符串扫的启发式，agy 升级换了编码就退回 `agy/default`——宁可名字难看，也不写错名字。
+- agy 的成本只能按价格表估算（它回报 `stats.cost = 0`）；价格表里没有这个模型时会计入「缺价」。
+
 ## 看板
 
 - 范围：今日 / 24h / 7 天 / 30 天 / 90 天 / 全部 / 自定义；粒度 `自动 | 5m | 1h | 1d`（自动保证 ≤720 点）。
@@ -85,7 +95,7 @@ keel install JSJ189/usage-ledger
 | 分位 | 直方图近似（136 桶，1ms–4h 对数等距 + 桶内插值），典型误差 <2%、最坏单桶 6.3%，UI 标 `≈` |
 | 吞吐 | `Σ output / Σ gen_ms`（加权，主值）；另给「每次中位」 |
 | 缓存命中率 | `Σ cache_read / Σ(cache_read + cache_write + 非缓存 input)`；没有缓存字段的记录**排除出样本**，不按 0% 计 |
-| 成本 | 四态：`sdk`（网关报的 `> 0`）/ `estimate`（价格表估算）/ `unpriced`（缺价，金额里排除并标「≥ 下限」）/ 未采集（四项 token 全缺）。`cost.total = 0` 归入未回填走估算——实测网关 92.5% 的行都是 0，把 0 当真值会让成本全变 0。改价不改历史（`price_id + price_version`） |
+| 成本 | 四态：`sdk`（网关报的 `> 0`）/ `estimate`（价格表估算）/ `unpriced`（真要算钱但价格表没这个模型）/ `no_usage`（**没报用量**：四项 token 全 0，算不出钱但不算缺价）。`unpriced` 与 `no_usage` 分开计数，`unpriced > 0` 时金额标「≥ 下限」。`cost.total = 0` 归入未回填走估算——实测网关 92.5% 的行都是 0，把 0 当真值会让成本全变 0。改价不改历史（`price_id + price_version`） |
 | 时区 | 存 UTC 毫秒，展示与分桶按本地时区；看板显示实际时区 |
 
 ## HTTP 接口（v3）

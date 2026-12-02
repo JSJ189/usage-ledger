@@ -168,7 +168,7 @@ const ZH = {
 		expand: "展开",
 		collapse: "收起",
 		recordId: "记录 id",
-		costSources: { sdk: "SDK", estimate: "估算", unpriced: "无价" },
+		costSources: { sdk: "SDK", estimate: "估算", unpriced: "无价", no_usage: "没报用量" },
 		cols: {
 			time: "时间",
 			model: "模型",
@@ -453,7 +453,7 @@ const EN = {
 		expand: "Expand",
 		collapse: "Collapse",
 		recordId: "record id",
-		costSources: { sdk: "SDK", estimate: "estimated", unpriced: "unpriced" },
+		costSources: { sdk: "SDK", estimate: "estimated", unpriced: "unpriced", no_usage: "no usage" },
 		cols: {
 			time: "Time",
 			model: "Model",

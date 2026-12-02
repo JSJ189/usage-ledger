@@ -16,7 +16,14 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { resolveLegacyLedgerPath, resolveSessionsRoot, resolveStateDir, defaultDataDir } from "./lib/v3/paths.mjs";
+import {
+	AGY_CONV_DIRNAME,
+	UNIVERSAL_SESSIONS_DIRNAME,
+	defaultDataDir,
+	resolveLegacyLedgerPath,
+	resolveSessionsRoot,
+	resolveStateDir,
+} from "./lib/v3/paths.mjs";
 import { projectFromCwd } from "./lib/v3/parser.mjs";
 import { openStore } from "./lib/v3/store.mjs";
 import { createRollupIndex } from "./lib/v3/rollup.mjs";
@@ -234,11 +241,13 @@ export function liveRowOf(rec, priceBook) {
 		try {
 			const priced = priceBook.apply(row);
 			row.costEst = priced?.costEst ?? null;
-			row.costSource = priced?.costSource ?? "unpriced";
+			// live 行本来就没有 token：applyPricing 会按四态判成 no_usage（没报用量），
+			// 而不是「缺价」——否则 KPI 会把每一次进行中的调用都说成价格表缺模型。
+			row.costSource = priced?.costSource ?? "no_usage";
 			row.priceId = priced?.priceId ?? null;
 			row.priceVersion = priced?.priceVersion ?? null;
 		} catch {
-			row.costSource = "unpriced";
+			row.costSource = "no_usage";
 		}
 	}
 	return row;
@@ -338,6 +347,8 @@ export function activate(host) {
 					stateDir: dbDir,
 					sessionsRoot: resolveSessionsRoot({ settings, home: homedir() }).root,
 					legacyPath,
+					universalRoot: dataDir ? join(dataDir, UNIVERSAL_SESSIONS_DIRNAME) : "",
+					agyConvDir: join(homedir(), AGY_CONV_DIRNAME),
 				},
 				log,
 				onDelta: (version) => {
@@ -354,6 +365,68 @@ export function activate(host) {
 			log("warn", "导入器启动失败（只实时统计）：", String(err?.message ?? err));
 			importer = null;
 		}
+	}
+
+	// schema 就地升级（v3 → v4）后，老 rollup 行的 no_usage 全是 0，口径已经变了：
+	// 让 worker 跑一次「no_usage 回填 + 全量重算」。必须在主线程显式触发，
+	// 因为 autoImport 关掉时 worker 根本不会自己起来 —— 那样 KPI 会一直显示「0 次没报用量」。
+	if (importer && String(store?.metaGet?.("needs_rollup_rebuild") ?? "") === "1") {
+		try {
+			importer.repair();
+			log("info", "检测到 schema 升级后的重算标志，已在后台启动修复（不阻塞主线程）");
+		} catch (err) {
+			log("warn", "修复触发失败（下次启动再试）：", String(err?.message ?? err));
+		}
+	}
+
+	// ── universal 引擎（agy / claude / codex / opencode / dsh）用量补录
+	//
+	// 宿主对这些引擎**只**发 run/turn 生命周期事件（`universal-session.js` 里从不发
+	// `message`，那是 pi 引擎独有的路径），所以 `live` 落库只能得到 token 全空的
+	// incomplete 行（实测本机 agy 184 条全空）。真用量在
+	// `<dataDir>/universal-sessions/<engine>/<hash>/<conv>.json` 的 `stats.tokens` 里，
+	// 由 worker 按「本次累计 − 上次累计」折成调用记录，并顶掉同会话的 live 空壳。
+	const UNIVERSAL_DEBOUNCE_MS = 2_000;
+	const UNIVERSAL_MIN_GAP_MS = 10_000;
+	const UNIVERSAL_PERIOD_MS = 120_000;
+	const universalRoot = dataDir ? join(dataDir, UNIVERSAL_SESSIONS_DIRNAME) : null;
+	const agyConvDir = join(homedir(), AGY_CONV_DIRNAME);
+	let universalTimer = null;
+	let universalPeriodic = null;
+	let universalLastAt = 0;
+	function scheduleUniversalScan(delay = UNIVERSAL_DEBOUNCE_MS) {
+		if (!importer || !store || !universalRoot) return;
+		if (universalTimer) return;
+		universalTimer = setTimeout(() => {
+			universalTimer = null;
+			const at = Date.now();
+			const wait = UNIVERSAL_MIN_GAP_MS - (at - universalLastAt);
+			if (wait > 0) {
+				scheduleUniversalScan(wait);
+				return;
+			}
+			universalLastAt = at;
+			try {
+				importer.scanUniversal({ universalRoot, agyConvDir });
+			} catch (err) {
+				log("warn", "universal 采集调度失败：", String(err?.message ?? err));
+			}
+		}, delay);
+		universalTimer?.unref?.();
+	}
+	if (importer && universalRoot) {
+		// 兜底轮询：万一某轮 run_end 丢了（渲染进程崩、面板关着），两分钟也能补上
+		universalPeriodic = setInterval(() => {
+			if (!existsSync(universalRoot)) return;
+			scheduleUniversalScan(0);
+		}, UNIVERSAL_PERIOD_MS);
+		universalPeriodic?.unref?.();
+		disposers.push(() => {
+			if (universalPeriodic) clearInterval(universalPeriodic);
+			universalPeriodic = null;
+			if (universalTimer) clearTimeout(universalTimer);
+			universalTimer = null;
+		});
 	}
 
 	// ── 实时采集：v2 采集器的语义 + v3 落库（一次调用一条，微秒级事务）
@@ -378,7 +451,16 @@ export function activate(host) {
 		log,
 	});
 	try {
-		disposers.push(host.onRunEvent?.((event) => live.handle(event)) ?? (() => {}));
+		disposers.push(
+			host.onRunEvent?.((event) => {
+				live.handle(event);
+				// universal 引擎的会话 id 是 `uconv-*`（pi 引擎不是），只有它们需要事后补录
+				if (event?.type === "run_end" || event?.type === "turn_end") {
+					const convId = typeof event.conversationId === "string" ? event.conversationId : "";
+					if (convId.startsWith("uconv-")) scheduleUniversalScan();
+				}
+			}) ?? (() => {}),
+		);
 	} catch (err) {
 		log("warn", "onRunEvent 订阅失败：", String(err?.message ?? err));
 	}

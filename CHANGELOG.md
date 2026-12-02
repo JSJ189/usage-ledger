@@ -1,5 +1,56 @@
 # CHANGELOG
 
+## 3.2.0（2026-12-02）
+
+接上 universal 引擎（agy / claude / codex / opencode / dsh）的用量，并把成本第四态补全。
+
+### universal 引擎不再记成空账
+
+宿主的 universal 引擎路径**只向插件发** `run_start` / `turn_start` / `turn_first_token` / `turn_end` / `run_end`（`dist/server/universal/universal-session.js`），从不发带 `model` / `usageCost` 的 `message`（那是 pi 引擎独有的路径）。所以此前 agy 的调用全落成 token 全空的 `incomplete` 行 —— 本机实测当天 184 条、金额 $0。
+
+现在插件读 `<dataDir>/universal-sessions/<engine>/<hash>/<conversation>.json` 的累计 `stats.tokens`，按「本次 − 上次」算增量，再**摊回该会话已经落下的 live 行**：
+
+- 请求次数、时间戳、TTFT / E2E 全部保留原值（宿主报的 turn 才是真次数）；
+- token / 成本按行数均摊、余数给最后一行（总量精确，单行是估计）；
+- 没有 live 行（插件当时没跑）才补一条 `origin=backfill` 的聚合行。
+- 首次接入老会话时，若这段历史已经留下空壳 live 行（真请求、真时间、只是没用量），按零基线把这笔累计用量摊回去；连空壳都没有就只记基线，绝不把几个月的累计砸成一条「今天」的聚合行。
+
+触发时机：`run_end` / `turn_end` 后 2s（防抖）、导入批次结束后、以及每 2 分钟的兜底轮询。未变文件按 `size + mtimeMs` 跳过（agy 单会话 JSON 有 2MB+）。
+
+### agy 的真实模型名
+
+agy 回报给宿主的模型名恒为 `"default"`。插件从 agy 自己的 `~/.gemini/antigravity-cli/conversations/<driverSessionId>.db` 里读 `gen_metadata` 的 protobuf，取最近的模型名字符串（实测本机是 `gemini-4-neon`）。**这是按字符串扫的启发式**：agy 升级换了编码就退回 `agy/default`，不会把错名字写进账本。
+
+### 成本第四态 `no_usage`
+
+`cost_source` 从三态（`sdk` / `estimate` / `unpriced`）补成四态，新增 `no_usage` = 「有调用、但没报用量」：
+
+- 本机 321,294 行里 91,271 行标成 `unpriced` 的**全部**是 token 全 0 —— 那是网关没回填用量，不是缺价；
+- 现在 token 全 0 一律进 `no_usage`，KPI 分开报「N 次缺价」和「N 次没报用量」，`unpriced` 只留给「真有 token 但价格表里没有」；
+- rollup 两表新增 `no_usage` 列；schema v3 → v4 走**就地 `ALTER TABLE`**（27ms，不重建库、不搬 300MB 数据），随后由 worker 跑一次修复：回填 `no_usage` 标签 + 全量重算天/小时桶（实测 69 天 / 32 万行 4.3s，主线程无感）。
+
+### 一轮异构审查后的修正（Qwen3.8-Flash-Next，9 条 finding 逐条回读）
+
+- **摊回窗口改从上次快照起**（原来固定往回 6 小时）：固定窗口会把新增量按旧请求的时间摊开，还会反复回填已经认领过的老行。现在下界取 `上次快照时间 − 10min`。
+- **首轮补历史**：首次接一个老会话时，若这段历史已经留下空壳 live 行（真请求、真时间戳、只是没用量），按零基线把累计用量摊回去；连空壳都没有就只记基线 —— 不把几个月的累计砸成一条「今天」的聚合行。
+- **幂等补口**：摊回时把该笔 `entryKey` 写到末行。此前 COMMIT 成功但状态文件没落盘时，重放会绕过唯一索引把同一笔 token 记两次。
+- **跳过项不再静默**：`scanUniversalConvs` 返回 `problems[]`（半截 JSON / 超 64MB / 读失败），worker 打一条 warn。agy 是回合末整份重写 2MB+ JSON，读到半截文件是常态。
+- **`costSdk` 按 1e-9 精度均摊**：原来用 `Math.floor`，`0.0021` 摊 3 行会变成 0/0/0.0021，明细页单条成本失真（总额不受影响）。
+- **状态不再谎报成功**：只有真的摊到用量才把 `incomplete` 改成 `ok`；`dropLivePlaceholders` 的 SQL 补上「四项 token 全 0」，注释与实现对齐。
+- **`repair` 与迁移互斥**：升级后首次启动若同时迁移，全量重算不再跑两遍。
+- **价格行缺字段**（有 `input` 没 `output`）：这类行现在是 `unpriced`（缺价），不是 `no_usage`（没报用量）——上一版正好在这一步把第四态又搞反了。
+- `origin` 不自造新值：聚合行沿用既有词汇 `backfill`（`prepareRow` 的归一规则）。
+
+### 探针复核（3.2.0，账本副本）
+
+- 就地升级：打开 23ms，`schema_version=3→4`，明细 321,378 行原样保留。
+- 全量重算：69 天 / 321,378 行 4.3s；`rollup_day Σcalls === 明细`。
+- 口径一致：today / 7d / 30d / 90d / all 的 KPI 全部等于同窗口 SQL 明细数。
+- agy 补录：184 条 live 空壳摊回真实用量（in 14,605 / out 222,798 / cacheRead 26.1M），当天成本 $7.29 → $14.59（此前 agy 完全没算钱），`unpriced` 归零。
+- 就地升级 + worker 修复链路（`probe-repair.mjs`，真插件真 worker）：activate 47ms → 5.2s 修复完成，明细 321,683 行不变，`needs_rollup_rebuild` 清零，`overview(30d).cost.noUsageCalls` 0 → 89,981、`unpricedCalls` 10,434 → 0。
+- 单测 295 条全绿（新增 16 条 universal / 四态用例）。
+
+
 ## 3.1.3（2026-11-30）
 
 第三轮审查（性能替补实测）后的修复。
