@@ -97,6 +97,37 @@ describe("store：entryKey 幂等", () => {
 	});
 });
 
+describe("store：实时记录与回填合并", () => {
+	it.each([false, true])("重复回填保留实时性能与汇总（附近另有实时记录：%s）", (withNeighbor) => {
+		const store = openStore({ dir: tmpDir() });
+		try {
+			const backfill = { ...detailRow({ id: 1, ts: T0 }), origin: "backfill", ttftMs: null, genMs: null, e2eMs: null };
+			const live = { ...backfill, entryKey: null, origin: "live", ttftMs: 300, genMs: 600, e2eMs: 900 };
+			store.insertBatch([live]);
+			expect(store.insertBatch([backfill])).toMatchObject({ inserted: 0, updated: 1 });
+			if (withNeighbor) store.insertBatch([{ ...live, ts: T0 + 500 }]);
+
+			const range = { fromMs: T0 - 1000, toMs: T0 + 1000 };
+			const before = store.queryRecords(range).items;
+			expect(before).toHaveLength(withNeighbor ? 2 : 1);
+			expect(before.find((row) => row.entryKey === backfill.entryKey)).toMatchObject({
+				origin: "both", ttftMs: 300, genMs: 600, e2eMs: 900,
+			});
+			const hour = store.rollupRows({ ...range, gran: "hour" });
+			const day = store.rollupRows({ ...range, gran: "day" });
+			expect(hour[0].calls).toBe(before.length);
+			expect(day[0].calls).toBe(before.length);
+
+			expect(store.insertBatch([backfill])).toMatchObject({ inserted: 0, updated: 0, skipped: 1, delta: [] });
+			expect(store.queryRecords(range).items).toEqual(before);
+			expect(store.rollupRows({ ...range, gran: "hour" })).toEqual(hour);
+			expect(store.rollupRows({ ...range, gran: "day" })).toEqual(day);
+		} finally {
+			store.close();
+		}
+	});
+});
+
 describe("store：keyset 分页全遍历", () => {
 	it("limit=50 翻 3 页拿到 120 条不重不漏，total 与实际条数一致", () => {
 		const store = openStore({ dir: tmpDir() });
